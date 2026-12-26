@@ -27,9 +27,9 @@ Build binaries are written to these Cargo target paths:
 All distributable ZIP files and their SHA-256 list are written to the same directory: `target/Releases/`. The ZIP filenames include the app version, platform, and architecture:
 
 ```text
-PhotoArchiveManager-0.1.1-macOS-AppleSilicon-arm64.zip
-PhotoArchiveManager-0.1.1-macOS-Intel-x86_64.zip
-PhotoArchiveManager-0.1.1-Windows-x86_64.zip
+PhotoArchiveManager-0.1.2-macOS-AppleSilicon-arm64.zip
+PhotoArchiveManager-0.1.2-macOS-Intel-x86_64.zip
+PhotoArchiveManager-0.1.2-Windows-x86_64.zip
 SHA256SUMS.txt
 ```
 
