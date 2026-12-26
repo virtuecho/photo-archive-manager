@@ -484,14 +484,6 @@ fn write_data_atomically(parent: &Path, path: &Path, data: &[u8]) -> io::Result<
         std::process::id(),
         NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
     ));
-    let result = write_and_replace(&temp, path, &data);
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
-    result
-}
-
-fn write_and_replace(temp: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -499,22 +491,17 @@ fn write_and_replace(temp: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(temp)?;
-    file.write_all(data)?;
-    file.sync_all()?;
-    drop(file);
-
-    if let Err(error) = fs::rename(temp, path) {
-        // Windows may refuse to replace an existing file; retain the complete temp
-        // until it is ready, then replace the old checkpoint.
-        if path.exists() {
-            fs::remove_file(path)?;
-            fs::rename(temp, path)?;
-        } else {
-            return Err(error);
-        }
+    let mut file = options.open(&temp)?;
+    let result = (|| {
+        file.write_all(data)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
     }
-    Ok(())
+    result
 }
 
 fn read_from(path: &Path) -> io::Result<Option<SavedReview>> {
