@@ -18,6 +18,8 @@ On first launch, the interface defaults to English. Choose **English** or **ф╕нц
 
 Long lists show 25 entries per page. Use Previous, Next, or edit the page number. Copy and integrity checks summarize successful items and list failures separately.
 
+Completion leaves results on screen. Continue at the bottom or use the tabs to revisit stages. Tabs keep session results. Duplicate exclusions apply immediately. Save the review to keep the file list and hashes across restarts. More actions lets you clear results or quit the application.
+
 ## Install from a release
 
 Choose the ZIP for your computer. On a Mac, check **About This Mac** for an Apple chip (arm64) or Intel processor (x86_64). Extract the ZIP and drag **Photo Archive Manager.app** to Applications. On Windows x86_64, extract the whole folder and open `photo-archive-manager.exe`.

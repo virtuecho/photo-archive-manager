@@ -398,7 +398,7 @@ impl eframe::App for PhotoArchiveApp {
                 eframe::egui::Layout::top_down(eframe::egui::Align::Min),
                 |ui| {
                     eframe::egui::ScrollArea::vertical()
-                        .id_salt("stage-content")
+                        .id_salt(("stage-content", self.stage))
                         .auto_shrink([true, false])
                         .show(ui, |ui| {
                             ui.heading(crate::tr_format!(
@@ -426,17 +426,17 @@ impl eframe::App for PhotoArchiveApp {
                             } else {
                                 ui.label(crate::i18n::text("Unknown stage. Use the navigation below to select a stage again.", "未知阶段状态；请从底部导航重新选择阶段。"));
                             }
+                            if self.show_handoff {
+                                self.completion_actions(ui);
+                            }
                         });
                 },
             );
             ui.separator();
-            self.footer(ui, &ctx);
+            self.footer(ui);
         });
 
         self.candidate_preview_dialog(&ctx);
-        if self.show_handoff {
-            self.handoff_dialog(&ctx);
-        }
         if self.show_switch_prompt {
             self.stage_switch_dialog(&ctx);
         }
@@ -446,7 +446,6 @@ impl eframe::App for PhotoArchiveApp {
         if self.scanning
             || self.work_running
             || self.candidate_preview_loading
-            || self.show_handoff
             || self.show_switch_prompt
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -456,7 +455,7 @@ impl eframe::App for PhotoArchiveApp {
 
 impl PhotoArchiveApp {
     fn source_selection(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.label(crate::i18n::text("Add one or more source folders. Scanning reads regular files only and does not modify sources. Symbolic links are not followed.", "添加一个或多个来源目录。扫描只读取常规文件，不会修改来源。符号链接不会被跟随。 "));
+        ui.label(crate::i18n::text("Add one or more folders. The read-only scan includes regular files and skips symbolic links.", "可添加多个来源目录。扫描以只读方式处理常规文件，跳过符号链接。"));
         ui.add_space(8.0);
 
         ui.horizontal(|ui| {
@@ -788,8 +787,8 @@ impl PhotoArchiveApp {
             .add_enabled(
                 !self.scanning && !self.work_running,
                 eframe::egui::Button::new(crate::i18n::text(
-                    "Finish Routing and Continue…",
-                    "完成分类设置并进入下一阶段…",
+                    "Review routing summary",
+                    "查看分类汇总",
                 )),
             )
             .clicked()
@@ -1174,7 +1173,10 @@ impl PhotoArchiveApp {
     }
 
     fn metadata_stage(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.label(crate::i18n::text("Reread current files with the bundled ExifTool. File-system timestamps are not used as capture times, and photos are not modified.", "用随程序内置的 ExifTool 重新读取当前文件；不使用文件系统时间代替拍摄时间，也不改写照片。"));
+        ui.label(crate::i18n::text(
+            "ExifTool reads embedded capture times and GPS tags in read-only mode.",
+            "内置 ExifTool 以只读方式检查照片。拍摄时间取自文件内的元数据。",
+        ));
         ui.weak(metadata::embedded_tool_version());
         if !metadata::embedded_tool_available() {
             ui.colored_label(
@@ -1548,6 +1550,7 @@ impl PhotoArchiveApp {
                 .changed();
         });
         if duplicate_options_changed {
+            self.show_handoff = false;
             self.duplicate_report = None;
             self.clear_candidate_preview();
             self.clear_saved_review();
@@ -1562,6 +1565,23 @@ impl PhotoArchiveApp {
             ui.label(i18n::localize_dynamic(self.language, &self.status));
         }
 
+        if self
+            .duplicate_report
+            .as_ref()
+            .is_some_and(|r| !r.file_sha256.is_empty())
+            && !self.work_running
+        {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(i18n::text("Save review for backup and archive", "保存审核清单供备份和归档使用")).clicked() {
+                    self.refresh_carried_review();
+                }
+                ui.weak(if self.review_checkpoint_saved {
+                    i18n::text("Review saved. Further exclusions update it automatically.", "清单已保存，后续排除操作会自动更新清单。")
+                } else {
+                    i18n::text("Exclusions apply now. Save the file list and hashes to restore the review after restart.", "排除项本次运行即生效。保存文件清单和哈希后，重启可恢复审核决定。")
+                });
+            });
+        }
         let Some(report) = &self.duplicate_report else {
             return;
         };
@@ -1951,6 +1971,7 @@ impl PhotoArchiveApp {
             mappings_changed = true;
         }
         if mappings_changed {
+            self.show_handoff = false;
             self.clear_backup_results();
             self.pending_backup_resume = None;
             let checkpoint_error = checkpoint::clear_pending_backup().err();
@@ -2267,6 +2288,7 @@ impl PhotoArchiveApp {
             )
             .changed();
         if archive_inputs_changed {
+            self.show_handoff = false;
             self.invalidate_pending_archive();
         }
         ui.weak(crate::i18n::text("2000 MB = 2,000,000,000 bytes. The password is used only for this archive task; it is not written to the filename, process arguments, or report. The archive uses Store (no compression), AES-256, and encrypted filenames.", "2000 MB = 2,000,000,000 字节。密码只用于当前归档任务；不会写入文件名、进程参数或报告。归档采用 Store（不压缩）、AES-256 和加密文件名。"));
@@ -2466,6 +2488,7 @@ impl PhotoArchiveApp {
         self.work_total = 0;
         self.work_bytes = 0;
         self.work_kind = Some(WorkKind::Archive);
+        self.show_handoff = false;
         self.work_running = true;
         self.status = if was_resume {
             crate::i18n::text(
@@ -2549,6 +2572,7 @@ impl PhotoArchiveApp {
         self.work_total = 0;
         self.work_bytes = 0;
         self.work_kind = Some(WorkKind::Backup);
+        self.show_handoff = false;
         self.work_running = true;
         self.status = if verify_only {
             crate::i18n::text(
@@ -2834,6 +2858,7 @@ impl PhotoArchiveApp {
         self.work_total = 0;
         self.work_bytes = 0;
         self.work_kind = Some(WorkKind::Duplicates);
+        self.show_handoff = false;
         self.work_running = true;
         self.status = crate::i18n::text(
             "Rescanning the folder and reading capture metadata…",
@@ -3052,6 +3077,7 @@ impl PhotoArchiveApp {
         self.work_total = 0;
         self.work_bytes = 0;
         self.work_kind = Some(WorkKind::Metadata);
+        self.show_handoff = false;
         self.work_running = true;
         self.status = crate::i18n::text(
             "Preparing ExifTool metadata review…",
@@ -3222,6 +3248,7 @@ impl PhotoArchiveApp {
         self.work_total = items.len();
         self.work_bytes = 0;
         self.work_kind = Some(WorkKind::Copy);
+        self.show_handoff = false;
         self.work_running = true;
         self.status = crate::tr_format!(
             "Safely copying {} files…",
@@ -3276,6 +3303,7 @@ impl PhotoArchiveApp {
         self.work_total = pairs.len();
         self.work_bytes = 0;
         self.work_kind = Some(WorkKind::Verify);
+        self.show_handoff = false;
         self.work_running = true;
         self.status = crate::tr_format!(
             "Rereading and verifying {} file pairs…",
@@ -3327,6 +3355,7 @@ impl PhotoArchiveApp {
         self.work_total = 0;
         self.work_bytes = 0;
         self.work_kind = Some(WorkKind::Verify);
+        self.show_handoff = false;
         self.work_running = true;
         self.status = crate::i18n::text(
             "Independently scanning and comparing the source and destination folders…",
@@ -3654,7 +3683,7 @@ impl PhotoArchiveApp {
                     let exact_groups = report.exact_groups.len();
                     let candidates = report.time_candidates.len();
                     let hash_errors = report.hash_errors.len();
-                    self.duplicate_report = Some(report);
+                    self.duplicate_report = (!cancelled).then_some(report);
                     if cancelled {
                         self.status = crate::i18n::text(
                             "Duplicate review canceled. Files not completed must be rescanned.",
@@ -3675,15 +3704,10 @@ impl PhotoArchiveApp {
                         self.handoff_title =
                             crate::i18n::text("Duplicate review completed", "重复检查已完成")
                                 .into();
-                        self.handoff_description = crate::tr_format!(
-                            "Rescanned and reviewed the folder. Found {} byte-identical groups, {} time candidates, and {} SHA-256 read errors. When carried forward, paths with a successfully computed SHA-256 and no exclusion form the Final Manifest. Paths, hashes, and exclusions are saved in a private local checkpoint. Review decisions can be restored after relaunch; stages ⑦/⑧ still rescan and verify contents. {} items are currently excluded by manual review; files on disk are not deleted. {}",
-                            "本轮重新扫描并检查了目录。发现 {} 个字节完全相同组、{} 个时间候选、{} 个 SHA-256 读取错误。携带时会把成功计算 SHA-256 且未排除的路径组成 Final Manifest，并将路径、哈希和排除决定保存到本机私有检查点；重启后可恢复审核决定，阶段⑦/⑧仍会重新扫描并核对内容。当前人工排除标记共 {} 项；不会删除磁盘文件。{}",
-                            exact_groups,
-                            candidates,
-                            hash_errors,
-                            self.excluded_final_paths.len(),
-                            warning
-                        );
+                        self.handoff_description = i18n::text(
+                            "Review the candidates above. Saving keeps the paths and hashes of included files for backup and archiving.",
+                            "请先复核上方候选。保存后，备份和归档会按清单核对保留文件的路径和哈希。"
+                        ).into();
                         self.show_handoff = !self.apply_pending_stage();
                     }
                     break;
@@ -3891,7 +3915,7 @@ impl PhotoArchiveApp {
         }
     }
 
-    fn footer(&mut self, ui: &mut eframe::egui::Ui, ctx: &eframe::egui::Context) {
+    fn footer(&mut self, ui: &mut eframe::egui::Ui) {
         ui.add_enabled_ui(!self.pending_pause_switch, |ui| {
             ui.horizontal(|ui| {
                 for (index, label) in stage_names().iter().enumerate() {
@@ -4004,6 +4028,8 @@ impl PhotoArchiveApp {
                     "Stage task: {operation}",
                     "阶段任务：{operation}"
                 ));
+            } else if self.show_handoff {
+                ui.strong(i18n::localize_dynamic(self.language, &self.handoff_title));
             } else if self.pending_copy_resume.is_some() {
                 ui.label(crate::i18n::text(
                     "Stage status: unfinished routing copy can be resumed",
@@ -4021,8 +4047,8 @@ impl PhotoArchiveApp {
                 ));
             } else {
                 ui.label(crate::i18n::text(
-                    "Stage status: not started",
-                    "阶段状态：未开始",
+                    "Ready · Navigation keeps session results",
+                    "就绪 · 切换阶段会保留本次结果",
                 ));
             }
             ui.with_layout(
@@ -4116,7 +4142,12 @@ impl PhotoArchiveApp {
                     ),
             );
         }
-        let _ = ctx;
+        if self.show_handoff {
+            ui.weak(i18n::text(
+                "Review the results at your pace. Continue or quit at the end of this page.",
+                "可继续查看结果，在页面末尾选择下一步或退出应用。",
+            ));
+        }
     }
 
     fn start_scan(&mut self) {
@@ -4127,6 +4158,7 @@ impl PhotoArchiveApp {
         let worker_control = control.clone();
         self.scan_receiver = Some(receiver);
         self.cancel_scan = Some(control);
+        self.show_handoff = false;
         self.scanning = true;
         self.final_manifest = None;
         self.scan_progress = ScanProgress::default();
@@ -4474,6 +4506,7 @@ impl PhotoArchiveApp {
     }
 
     fn clear_verify_results(&mut self) {
+        self.show_handoff = false;
         self.verify_results.clear();
         self.verify_coverage = None;
         self.verify_needs_recheck = false;
@@ -4548,6 +4581,7 @@ impl PhotoArchiveApp {
     }
 
     fn invalidate_copy_plan(&mut self) {
+        self.show_handoff = false;
         self.copy_results.clear();
         self.copy_preview = None;
         self.copy_planned = 0;
@@ -4624,118 +4658,75 @@ impl PhotoArchiveApp {
         }
     }
 
-    fn handoff_dialog(&mut self, ctx: &eframe::egui::Context) {
-        let mut action = None;
-        let last_stage = self.stage + 1 == 8;
-        eframe::egui::Window::new(i18n::localize_dynamic(self.language, &self.handoff_title))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(eframe::egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(i18n::localize_dynamic(
-                    self.language,
-                    &self.handoff_description,
-                ));
-                ui.add_space(8.0);
-                let carry_label = if last_stage {
-                    crate::i18n::text(
-                        "Keep Archive Results and Return to Stage ①",
-                        "保留归档结果并返回阶段①",
-                    )
-                } else {
-                    crate::i18n::text(
-                        "Carry This Stage’s Information to the Next Stage",
-                        "携带本阶段信息并进入下一阶段",
-                    )
-                };
-                let discard_label = if last_stage {
-                    crate::i18n::text(
-                        "Return to Stage ① Without Carrying These Results",
-                        "不携带本次结果并返回阶段①",
-                    )
-                } else {
-                    crate::i18n::text(
-                        "Continue Without Carrying Information",
-                        "不携带信息并进入下一阶段",
-                    )
-                };
-                let carry_button = eframe::egui::Button::new(
-                    eframe::egui::RichText::new(carry_label).color(eframe::egui::Color32::WHITE),
-                )
-                .fill(eframe::egui::Color32::from_rgb(32, 105, 174));
-                if ui.add(carry_button).clicked() {
-                    action = Some(0);
-                }
-                if ui.button(discard_label).clicked() {
-                    action = Some(1);
-                }
-                if ui
-                    .button(crate::i18n::text("Stay in This Stage", "停留在本阶段"))
-                    .clicked()
-                {
-                    action = Some(2);
-                }
-                if ui
-                    .button(crate::i18n::text("Exit Workflow", "退出流程"))
-                    .clicked()
-                {
-                    self.show_handoff = false;
-                    ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
-                }
-            });
-        match action {
-            Some(0) => {
-                self.show_handoff = false;
+    fn completion_actions(&mut self, ui: &mut eframe::egui::Ui) {
+        let last_stage = self.stage == 7;
+        let next = (self.stage + 1) % 8;
+        ui.separator();
+        ui.strong(i18n::localize_dynamic(self.language, &self.handoff_title));
+        ui.label(i18n::localize_dynamic(
+            self.language,
+            &self.handoff_description,
+        ));
+        let label = if self.stage == 5 {
+            i18n::text("Save review and open Backup", "保存审核清单并进入备份").to_owned()
+        } else if last_stage {
+            i18n::text("Return to source selection", "返回来源选择").to_owned()
+        } else {
+            crate::tr_format!("Continue to {}", "继续到{}", stage_names()[next])
+        };
+        let mut reset = false;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(eframe::egui::RichText::new(label).strong()).clicked() {
                 if self.stage == 5 {
                     self.refresh_carried_review();
                 }
-                if last_stage {
-                    self.status =
-                        crate::i18n::text("Archive results were kept. The workflow returned to stage ①; rescan or review the archive results in stage ⑧.", "归档结果已保留；流程返回阶段①，可重新扫描或在阶段⑧查看归档结果。").into();
-                    self.stage = 0;
-                } else {
-                    self.stage += 1;
-                }
+                self.request_stage(next);
             }
-            Some(1) => {
-                self.show_handoff = false;
-                self.last_scan = None;
-                self.routes.clear();
-                self.copy_results.clear();
-                self.verify_results.clear();
-                self.verify_coverage = None;
-                self.verify_needs_recheck = false;
-                self.direct_verify_source = None;
-                self.direct_verify_target = None;
-                self.metadata_directory = None;
-                self.metadata_results.clear();
-                self.metadata_previous_results.clear();
-                self.resolved_metadata_fields.clear();
-                self.accepted_metadata_warnings.clear();
-                self.duplicate_report = None;
-                self.clear_saved_review();
-                self.backup_mappings.clear();
-                self.backup_copies.clear();
-                self.backup_verification.clear();
-                self.backup_needs_recheck = false;
-                if last_stage {
-                    self.archive_source = None;
-                    self.archive_output_directory = None;
-                    self.archive_name.clear();
-                    self.archive_name_custom = false;
-                    self.archive_password.zeroize();
-                    self.archive_confirmation.zeroize();
-                    self.archive_show_password = false;
-                    self.status =
+            ui.menu_button(i18n::text("More actions", "更多操作"), |ui| {
+                ui.label(i18n::text("Clearing results also removes saved review decisions and pending backup and archive records. Files on disk stay in place.", "清空结果会同时移除已保存的审核决定、备份和归档恢复记录。磁盘上的文件会保留。"));
+                reset = ui.button(i18n::text("Clear results and continue", "清空结果后继续")).clicked();
+                ui.separator();
+                if ui.button(i18n::text("Quit Photo Archive Manager", "退出应用")).clicked() {
+                    ui.ctx().send_viewport_cmd(eframe::egui::ViewportCommand::Close);
+                }
+            });
+        });
+        if reset {
+            self.show_handoff = false;
+            self.last_scan = None;
+            self.routes.clear();
+            self.copy_results.clear();
+            self.verify_results.clear();
+            self.verify_coverage = None;
+            self.verify_needs_recheck = false;
+            self.direct_verify_source = None;
+            self.direct_verify_target = None;
+            self.metadata_directory = None;
+            self.metadata_results.clear();
+            self.metadata_previous_results.clear();
+            self.resolved_metadata_fields.clear();
+            self.accepted_metadata_warnings.clear();
+            self.duplicate_report = None;
+            self.clear_saved_review();
+            self.backup_mappings.clear();
+            self.backup_copies.clear();
+            self.backup_verification.clear();
+            self.backup_needs_recheck = false;
+            if last_stage {
+                self.archive_source = None;
+                self.archive_output_directory = None;
+                self.archive_name.clear();
+                self.archive_name_custom = false;
+                self.archive_password.zeroize();
+                self.archive_confirmation.zeroize();
+                self.archive_show_password = false;
+                self.status =
                         crate::i18n::text("Archive results were not carried forward. Any archive already created remains on disk. The workflow returned to stage ①.", "本次归档结果未携带；已生成的归档文件保留在磁盘上。流程返回阶段①。").into();
-                    self.stage = 0;
-                } else {
-                    self.status = crate::i18n::text("No source manifest was carried forward. Select the input again in the next stage.", "未携带来源清单；下一阶段需重新选择输入。").into();
-                    self.stage += 1;
-                }
+                self.stage = 0;
+            } else {
+                self.status = crate::i18n::text("No source manifest was carried forward. Select the input again in the next stage.", "未携带来源清单；下一阶段需重新选择输入。").into();
+                self.stage += 1;
             }
-            Some(2) => self.show_handoff = false,
-            _ => {}
         }
     }
 
@@ -4797,6 +4788,7 @@ impl PhotoArchiveApp {
                 self.archive_show_password = false;
             }
             self.clear_candidate_preview();
+            self.show_handoff = false;
             self.stage = stage;
         }
     }
@@ -4806,6 +4798,7 @@ impl PhotoArchiveApp {
         self.pending_pause_switch = false;
         if let Some(stage) = self.pending_stage.take() {
             self.clear_candidate_preview();
+            self.show_handoff = false;
             self.stage = stage;
             true
         } else {
