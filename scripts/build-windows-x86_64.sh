@@ -35,7 +35,9 @@ fi
 
 cargo fmt --all -- --check
 cargo test --locked
-cargo build --locked --release --target "$target"
+mkdir -p target
+echo '1 ICON "resources/icons/AppIcon.ico"' | x86_64-w64-mingw32-windres -J rc -O coff -o target/app-icon.o
+cargo rustc --locked --release --target "$target" -- -C link-arg=target/app-icon.o
 
 binary="target/$target/release/photo-archive-manager.exe"
 test -f "$binary"

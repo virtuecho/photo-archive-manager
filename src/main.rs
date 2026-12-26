@@ -5483,6 +5483,10 @@ fn restored_backup_mapping(mapping: checkpoint::SavedBackupMapping) -> BackupMap
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../resources/icons/AppIcon.png"))
+                    .expect("embedded application icon"),
+            )
             .with_inner_size([1080.0, 720.0])
             .with_min_inner_size([820.0, 560.0]),
         ..Default::default()

@@ -1,3 +1,5 @@
+<img src="resources/icons/AppIcon.png" width="96" alt="Photo Archive Manager">
+
 # Photo Archive Manager
 
 **[English](README.md) | 简体中文**

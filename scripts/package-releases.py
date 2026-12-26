@@ -46,6 +46,7 @@ inputs = [
 ]
 
 release_files = [
+    (ROOT / "resources/icons/AppIcon.png", "resources/icons/AppIcon.png"),
     (ROOT / "README.md", "README.md"),
     (ROOT / "README.zh-CN.md", "README.zh-CN.md"),
     (ROOT / "LICENSE", "LICENSE"),
@@ -100,7 +101,9 @@ def build_app(bundle: Path, binary: Path, item: dict[str, object]) -> None:
     executable = contents / "MacOS" / BINARY_NAME
     copy_file(binary, executable)
     executable.chmod(0o755)
+    copy_file(ROOT / "resources/icons/AppIcon.icns", contents / "Resources/AppIcon.icns")
     plist = {
+        "CFBundleIconFile": "AppIcon.icns",
         "CFBundleDevelopmentRegion": "en",
         "CFBundleExecutable": BINARY_NAME,
         "CFBundleIdentifier": "com.photoarchivemanager.desktop",
