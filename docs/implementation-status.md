@@ -10,6 +10,7 @@ The app has eight directly accessible stages: scan folders; set extension-based 
 
 - Scanning runs in the background, can be cancelled, and skips symbolic links and special files. Parent and child folder selections are normalized to avoid scanning the same files twice.
 - Organization and backup copies retain relative paths, stream file data, compare SHA-256, and avoid overwriting existing destinations. Checkpoints can restore selected copy plans and backup mappings after restart; resumed tasks reread and verify files.
+- The copy preview refreshes after copying, when you change the plan, or when you return to the stage. Each write still refuses to overwrite an existing file.
 - If saving a checkpoint fails, the previous checkpoint remains available. Retries skip successful copies but save the complete plan so recovery can verify them after a restart.
 - Metadata inspection reads GPS and capture-time fields through the bundled ExifTool runtime. It distinguishes missing, partial, invalid, unsupported, and read-error states. A user may acknowledge a warning without changing the field state.
 - Duplicate review finds byte-identical files and image candidates for JPEG, PNG, HEIC, and HEIF. Candidate groups can be previewed side by side and excluded. Video does not participate in perceptual-hash comparison.

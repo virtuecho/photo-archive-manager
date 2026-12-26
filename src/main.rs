@@ -270,6 +270,7 @@ struct PhotoArchiveApp {
     include_system_files: bool,
     copy_results: Vec<CopyItemResult>,
     copy_planned: usize,
+    copy_preview: Option<CopyPlan>,
     verify_results: Vec<VerifyItemResult>,
     verify_coverage: Option<VerifyCoverage>,
     verify_needs_recheck: bool,
@@ -334,6 +335,9 @@ impl eframe::App for PhotoArchiveApp {
         self.receive_scan_updates();
         self.receive_work_updates();
         self.finish_pause_switch_if_ready();
+        if self.stage != 2 {
+            self.copy_preview = None;
+        }
 
         eframe::egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -815,7 +819,7 @@ impl PhotoArchiveApp {
         {
             self.invalidate_copy_plan();
         }
-        let plan = self.copy_plan();
+        let plan = self.copy_preview.take().unwrap_or_else(|| self.copy_plan());
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(crate::tr_format!(
@@ -844,8 +848,8 @@ impl PhotoArchiveApp {
                 plan.duplicate_targets
             ));
             ui.label(crate::tr_format!(
-                "Existing destinations: {}",
-                "目标已存在：{}",
+                "Existing destinations at preview: {}",
+                "预览时已存在的目标：{}",
                 plan.existing_targets
             ));
         });
@@ -916,6 +920,7 @@ impl PhotoArchiveApp {
                 }
             }
         });
+        self.copy_preview = Some(plan);
         self.copy_results_ui(ui);
     }
 
@@ -2802,9 +2807,7 @@ impl PhotoArchiveApp {
                     .into();
             return;
         };
-        self.metadata_previous_results.clear();
-        self.accepted_metadata_warnings.clear();
-        self.invalidate_file_results_for_rescan();
+        self.invalidate_file_results();
         self.work_completed = 0;
         self.work_total = 0;
         self.work_bytes = 0;
@@ -3022,7 +3025,6 @@ impl PhotoArchiveApp {
             return;
         }
         self.metadata_previous_results = std::mem::take(&mut self.metadata_results);
-        self.resolved_metadata_fields.clear();
         self.invalidate_file_results_for_rescan();
         self.work_completed = 0;
         self.work_total = 0;
@@ -3180,7 +3182,7 @@ impl PhotoArchiveApp {
             );
             return;
         }
-        self.invalidate_after_copy_change();
+        self.invalidate_file_results();
         self.copy_planned = items.len();
         if preserve_existing {
             // Persist the full plan above so a restart can verify earlier successes.
@@ -3394,6 +3396,7 @@ impl PhotoArchiveApp {
                     self.work_kind = None;
                     self.work_receiver = None;
                     self.work_control = None;
+                    self.copy_preview = None;
                     self.copy_results.extend(results);
                     if !cancelled && self.copy_results.iter().all(|item| item.result.is_ok()) {
                         self.pending_copy_resume = None;
@@ -4516,21 +4519,15 @@ impl PhotoArchiveApp {
         self.show_handoff = true;
     }
 
-    fn invalidate_after_copy_change(&mut self) {
-        let had_verify_results = !self.verify_results.is_empty() || self.verify_coverage.is_some();
-        self.clear_verify_results();
-        self.verify_needs_recheck = had_verify_results;
-        self.metadata_results.clear();
+    fn invalidate_file_results(&mut self) {
         self.metadata_previous_results.clear();
-        self.resolved_metadata_fields.clear();
         self.accepted_metadata_warnings.clear();
-        self.duplicate_report = None;
-        self.clear_candidate_preview();
-        self.clear_saved_review();
+        self.invalidate_file_results_for_rescan();
     }
 
     fn invalidate_copy_plan(&mut self) {
         self.copy_results.clear();
+        self.copy_preview = None;
         self.copy_planned = 0;
         self.pending_copy_resume = None;
         if let Err(error) = checkpoint::clear_pending_copy() {
@@ -4539,7 +4536,7 @@ impl PhotoArchiveApp {
                 "无法清除过期复制检查点：{error}"
             );
         }
-        self.invalidate_after_copy_change();
+        self.invalidate_file_results();
         self.status = crate::i18n::text(
             "Sources, routing, or filters changed; dependent results were cleared.",
             "来源、路由或过滤设置已更改；依赖的旧结果已清除。",
