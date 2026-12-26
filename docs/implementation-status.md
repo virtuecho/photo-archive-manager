@@ -29,7 +29,8 @@ The ZIP packager sorts entries, fixes their timestamps, includes checksums, and 
 - On the Apple Silicon build host, native window and folder-picker use and temporary-folder scanning have been exercised. The arm64 app includes the ExifTool/Perl runtime; its build checks the payload digest and remaps repository and Cargo cache paths.
 - The macOS Intel target has a Rosetta smoke check for the app and its embedded ExifTool. This does not replace testing on Intel hardware.
 - The Windows x86_64 app is cross-compiled and checked for the GUI subsystem and unexpected MinGW runtime DLL imports. It has not yet been run through full workflows on Windows.
-- The locked Rust test suite previously passed 54 tests, with 3 ignored cases (two requiring external ExifTool fixtures and one explicit 2 GB archive stress case). A 2,000,000,001-byte archive case and official 7-Zip interoperability were also recorded as passing on the build host.
+- On macOS 14.7.5, the previous package layout failed strict signature verification with a missing resource seal. Both rebuilt ZIPs passed after extraction and displayed a main window on Apple Silicon (Intel via Rosetta). Gatekeeper rejected the ad-hoc build in a distribution assessment. A local launch does not guarantee launch after downloading.
+- For 0.1.1, 54 standard tests passed. The three opt-in tests also passed separately using generated JPEG and MOV metadata samples and a 2,000,000,001-byte archive input. The optimized split-and-verify test took 17.85 seconds on the build host. This is a synthetic test, not a throughput estimate for a photo library.
 - HEIC/HEIF preview decoding has been exercised with generated HEIC samples. Real camera and phone sample coverage is still needed.
 
 ## Remaining acceptance work
