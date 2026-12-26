@@ -28,6 +28,45 @@ use crate::{
 };
 use zeroize::Zeroize;
 
+fn result_page<'a, T>(ui: &mut eframe::egui::Ui, key: &str, items: &'a [T]) -> &'a [T] {
+    const SIZE: usize = 25;
+    if items.len() <= SIZE {
+        return items;
+    }
+    let pages = items.len().div_ceil(SIZE);
+    let id = ui.make_persistent_id((key, items.len()));
+    let mut page = ui.data(|data| data.get_temp::<usize>(id)).unwrap_or(1);
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(
+                page > 1,
+                eframe::egui::Button::new(i18n::text("Previous", "上一页")),
+            )
+            .clicked()
+        {
+            page -= 1;
+        }
+        ui.add(eframe::egui::DragValue::new(&mut page).range(1..=pages));
+        ui.label(crate::tr_format!(
+            "/ {pages} pages · {} items",
+            "/ {pages} 页 · 共 {} 项",
+            items.len()
+        ));
+        if ui
+            .add_enabled(
+                page < pages,
+                eframe::egui::Button::new(i18n::text("Next", "下一页")),
+            )
+            .clicked()
+        {
+            page += 1;
+        }
+    });
+    ui.data_mut(|data| data.insert_temp(id, page));
+    let start = (page - 1) * SIZE;
+    &items[start..(start + SIZE).min(items.len())]
+}
+
 fn stage_names() -> [&'static str; 8] {
     [
         crate::i18n::text("Source Selection", "来源选择"),
@@ -555,11 +594,8 @@ impl PhotoArchiveApp {
                         ));
                     }
                     ui.separator();
-                    ui.label(crate::i18n::text(
-                        "Manifest Preview (first 8 items)",
-                        "清单预览（前 8 项）",
-                    ));
-                    for file in summary.files.iter().take(8) {
+                    ui.label(crate::i18n::text("File manifest", "文件清单"));
+                    for file in result_page(ui, "summary.files", &summary.files) {
                         let modified = file
                             .modified
                             .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
@@ -940,7 +976,12 @@ impl PhotoArchiveApp {
             "复制结果：成功 {passed}，失败 {failed}，计划 {}。",
             self.copy_planned
         ));
-        for item in self.copy_results.iter().take(12) {
+        let errors: Vec<_> = self
+            .copy_results
+            .iter()
+            .filter(|item| item.result.is_err())
+            .collect();
+        for item in result_page(ui, "copy-errors", &errors) {
             if let Err(error) = &item.result {
                 ui.colored_label(
                     eframe::egui::Color32::DARK_RED,
@@ -951,13 +992,6 @@ impl PhotoArchiveApp {
                     ),
                 );
             }
-        }
-        if self.copy_results.len() > 12 {
-            ui.weak(crate::tr_format!(
-                "{} more items not shown.",
-                "另有 {} 项未展开。",
-                self.copy_results.len() - 12
-            ));
         }
     }
 
@@ -1077,13 +1111,13 @@ impl PhotoArchiveApp {
                 coverage.extra.len(),
                 coverage.scan_errors
             ));
-            for missing in coverage.missing.iter().take(5) {
+            for missing in result_page(ui, "coverage.missing", &coverage.missing) {
                 ui.colored_label(
                     eframe::egui::Color32::DARK_RED,
                     crate::tr_format!("Missing at destination: {missing}", "目标缺失：{missing}"),
                 );
             }
-            for extra in coverage.extra.iter().take(5) {
+            for extra in result_page(ui, "coverage.extra", &coverage.extra) {
                 ui.colored_label(
                     eframe::egui::Color32::from_rgb(140, 85, 0),
                     crate::tr_format!("Extra at destination: {extra}", "目标多余：{extra}"),
@@ -1103,7 +1137,12 @@ impl PhotoArchiveApp {
                 "Read-back verification: {matching} match; {failed} mismatch or read failure.",
                 "复读校验：一致 {matching}，不一致或读取失败 {failed}。"
             ));
-            for item in self.verify_results.iter().take(12) {
+            let issues: Vec<_> = self
+                .verify_results
+                .iter()
+                .filter(|item| !item.result.as_ref().is_ok_and(|r| r.matches))
+                .collect();
+            for item in result_page(ui, "verify-errors", &issues) {
                 match &item.result {
                     Ok(result) if result.matches => {}
                     Ok(result) => {
@@ -1280,7 +1319,7 @@ impl PhotoArchiveApp {
                 .id_salt("metadata-results")
                 .max_height(360.0)
                 .show(ui, |ui| {
-                    for item in self.metadata_results.iter().take(80) {
+                    for item in result_page(ui, "self.metadata_results", &self.metadata_results) {
                         ui.group(|ui| {
                             ui.label(item.path.display().to_string());
                             let resolved = self.resolved_metadata_fields.get(&item.path);
@@ -1417,13 +1456,6 @@ impl PhotoArchiveApp {
                                 ui.colored_label(eframe::egui::Color32::DARK_RED, error);
                             }
                         });
-                    }
-                    if self.metadata_results.len() > 80 {
-                        ui.weak(crate::tr_format!(
-                            "{} more items not shown.",
-                            "另有 {} 项未展开。",
-                            self.metadata_results.len() - 80
-                        ));
                     }
                 });
         }
@@ -1581,7 +1613,7 @@ impl PhotoArchiveApp {
             .show(ui, |ui| {
                 if !report.exact_groups.is_empty() {
                     ui.heading(crate::i18n::text("Byte-for-byte identical", "字节完全相同"));
-                    for group in &report.exact_groups {
+                    for group in result_page(ui, "report.exact_groups", &report.exact_groups) {
                         ui.group(|ui| {
                             ui.label(crate::tr_format!(
                                 "SHA-256 {} · {} paths",
@@ -1622,7 +1654,9 @@ impl PhotoArchiveApp {
                         "Capture-Time Candidates (Manual Review Only)",
                         "拍摄时间候选（仅供人工复核）",
                     ));
-                    for candidate in &report.time_candidates {
+                    for candidate in
+                        result_page(ui, "report.time_candidates", &report.time_candidates)
+                    {
                         ui.group(|ui| {
                             if ui
                                 .button(crate::i18n::text(
@@ -1704,7 +1738,7 @@ impl PhotoArchiveApp {
                         });
                     }
                 }
-                for (path, error) in report.hash_errors.iter().take(50) {
+                for (path, error) in result_page(ui, "report.hash_errors", &report.hash_errors) {
                     ui.colored_label(
                         eframe::egui::Color32::DARK_RED,
                         crate::tr_format!(
@@ -1713,13 +1747,6 @@ impl PhotoArchiveApp {
                             path.display()
                         ),
                     );
-                }
-                if report.hash_errors.len() > 50 {
-                    ui.weak(crate::tr_format!(
-                        "{} more read errors not shown.",
-                        "另有 {} 个读取错误未展开。",
-                        report.hash_errors.len() - 50
-                    ));
                 }
             });
         if review_changed && self.final_manifest.is_some() {
@@ -2059,12 +2086,12 @@ impl PhotoArchiveApp {
                 .id_salt("backup-results")
                 .max_height(300.0)
                 .show(ui, |ui| {
-                    for item in self
+                    let errors: Vec<_> = self
                         .backup_copies
                         .iter()
                         .filter(|item| item.result.is_err())
-                        .take(50)
-                    {
+                        .collect();
+                    for item in result_page(ui, "backup-errors", &errors) {
                         ui.group(|ui| {
                             ui.colored_label(
                                 eframe::egui::Color32::DARK_RED,
@@ -2085,7 +2112,9 @@ impl PhotoArchiveApp {
                             }
                         });
                     }
-                    for item in self.backup_verification.iter().take(100) {
+                    for item in
+                        result_page(ui, "self.backup_verification", &self.backup_verification)
+                    {
                         let matching = item.result.as_ref().is_ok_and(|result| result.matches);
                         ui.group(|ui| {
                             ui.colored_label(
@@ -2121,13 +2150,6 @@ impl PhotoArchiveApp {
                                 ui.colored_label(eframe::egui::Color32::DARK_RED, error);
                             }
                         });
-                    }
-                    if self.backup_verification.len() > 100 {
-                        ui.weak(crate::tr_format!(
-                            "{} more items not shown.",
-                            "另有 {} 项未展开。",
-                            self.backup_verification.len() - 100
-                        ));
                     }
                 });
         }

@@ -16,6 +16,8 @@ The app works with files on your computer. It does not upload photos. It checks 
 
 On first launch, the interface defaults to English. Choose **English** or **中文** in the app header to switch languages immediately; the choice is remembered for the next launch.
 
+Long lists show 25 entries per page. Use Previous, Next, or edit the page number. Copy and integrity checks summarize successful items and list failures separately.
+
 ## Install from a release
 
 Choose the ZIP for your computer. On a Mac, check **About This Mac** for an Apple chip (arm64) or Intel processor (x86_64). Extract the ZIP and drag **Photo Archive Manager.app** to Applications. On Windows x86_64, extract the whole folder and open `photo-archive-manager.exe`.
