@@ -5,6 +5,7 @@ import hashlib
 import plistlib
 import shutil
 import stat
+import subprocess
 import tomllib
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
@@ -23,16 +24,16 @@ inputs = [
         "target": "macOS Apple Silicon (arm64)",
         "binary": TARGET / "aarch64-apple-darwin/release/photo-archive-manager",
         "bundle": True,
-        "note_en": "Development build; not signed or notarized. Clean-system installation and full-flow acceptance are incomplete.",
-        "note_zh": "开发构建，尚未签名或公证；尚未完成干净系统安装和全流程验收。",
+        "note_en": "Development build; ad-hoc signed, without Developer ID or notarization. Clean-system installation and full-flow acceptance are incomplete.",
+        "note_zh": "开发构建，已临时签名，未使用 Developer ID 签名或公证；尚未完成干净系统安装和全流程验收。",
     },
     {
         "slug": "macOS-Intel-x86_64",
         "target": "macOS Intel (x86_64)",
         "binary": TARGET / "x86_64-apple-darwin/release/photo-archive-manager",
         "bundle": True,
-        "note_en": "Development build; not signed or notarized. Intel Mac and clean-system full-flow acceptance are incomplete.",
-        "note_zh": "开发构建，尚未签名或公证；尚未完成 Intel Mac 和干净系统全流程验收。",
+        "note_en": "Development build; ad-hoc signed, without Developer ID or notarization. Intel Mac and clean-system full-flow acceptance are incomplete.",
+        "note_zh": "开发构建，已临时签名，未使用 Developer ID 签名或公证；尚未完成 Intel Mac 和干净系统全流程验收。",
     },
     {
         "slug": "Windows-x86_64",
@@ -120,6 +121,8 @@ def build_app(bundle: Path, binary: Path, item: dict[str, object]) -> None:
     for source, name in release_files:
         copy_file(source, resources / name)
     write_file(resources / "PACKAGE-INFO.txt", package_info(item))
+    subprocess.run(["codesign", "--force", "--sign", "-", str(bundle)], check=True)
+    subprocess.run(["codesign", "--verify", "--strict", str(bundle)], check=True)
 
 
 def make_zip(folder: Path, destination: Path) -> None:
@@ -134,7 +137,7 @@ def make_zip(folder: Path, destination: Path) -> None:
             if path.is_dir():
                 archive.writestr(info, b"")
             else:
-                archive.writestr(info, path.read_bytes())
+                archive.writestr(info, path.read_bytes(), compress_type=ZIP_DEFLATED)
 
 
 checksums: list[str] = []
@@ -151,17 +154,14 @@ for item in inputs:
     if item["bundle"]:
         bundle = stage / "Photo Archive Manager.app"
         build_app(bundle, binary, item)
-        # Keep a quick-start and notices beside the app in the archive as well.
-        for source, name in release_files:
-            copy_file(source, stage / name)
     else:
         executable_name = f"{BINARY_NAME}.exe"
         copy_file(binary, stage / executable_name)
-        for source, name in release_files:
-            copy_file(source, stage / name)
         windows_licenses = ROOT / "resources/exiftool/windows-x86_64/THIRD_PARTY_LICENSES.md"
         copy_file(windows_licenses, stage / "THIRD_PARTY_LICENSES.md")
         copy_file(windows_licenses, stage / "resources/exiftool/windows-x86_64/THIRD_PARTY_LICENSES.md")
+    for source, name in release_files:
+        copy_file(source, stage / name)
     write_file(stage / "PACKAGE-INFO.txt", package_info(item))
     archive_path = RELEASES / f"{package_name}.zip"
     make_zip(stage, archive_path)

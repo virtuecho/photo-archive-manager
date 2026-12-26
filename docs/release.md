@@ -27,9 +27,9 @@ Build binaries are written to these Cargo target paths:
 All distributable ZIP files and their SHA-256 list are written to the same directory: `target/Releases/`. The ZIP filenames include the app version, platform, and architecture:
 
 ```text
-PhotoArchiveManager-0.1.0-macOS-AppleSilicon-arm64.zip
-PhotoArchiveManager-0.1.0-macOS-Intel-x86_64.zip
-PhotoArchiveManager-0.1.0-Windows-x86_64.zip
+PhotoArchiveManager-0.1.1-macOS-AppleSilicon-arm64.zip
+PhotoArchiveManager-0.1.1-macOS-Intel-x86_64.zip
+PhotoArchiveManager-0.1.1-Windows-x86_64.zip
 SHA256SUMS.txt
 ```
 
@@ -41,7 +41,7 @@ The version is read from `Cargo.toml`, so filenames follow the version in the so
 - The Windows ZIP contains the x86_64 GUI executable, the bilingual documents, and the Windows ExifTool/Perl license texts.
 - Each package contains a bilingual `PACKAGE-INFO.txt` with its platform and current acceptance status. The root `SHA256SUMS.txt` lists each ZIP digest.
 
-The `.app` bundle is not signed or notarized. Gatekeeper behavior, clean-system startup, full workflows, and distribution acceptance have not been completed. The Windows executable is cross-compiled on macOS and has not yet completed Windows-machine acceptance. Treat these as development builds.
+Packaging signs the complete app ad hoc and verifies its resource seal. This does not establish developer identity. Downloads may still be blocked until a Developer ID build is notarized. Gatekeeper behavior, clean-system startup, full workflows, and distribution acceptance have not been completed. The Windows executable is cross-compiled on macOS and has not yet completed Windows-machine acceptance. Treat these as development builds.
 
 ## Platform build commands
 

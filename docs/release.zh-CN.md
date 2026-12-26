@@ -27,9 +27,9 @@
 所有分发 ZIP 和 SHA-256 清单都会写入同一个目录：`target/Releases/`。ZIP 文件名包含应用版本、平台和架构：
 
 ```text
-PhotoArchiveManager-0.1.0-macOS-AppleSilicon-arm64.zip
-PhotoArchiveManager-0.1.0-macOS-Intel-x86_64.zip
-PhotoArchiveManager-0.1.0-Windows-x86_64.zip
+PhotoArchiveManager-0.1.1-macOS-AppleSilicon-arm64.zip
+PhotoArchiveManager-0.1.1-macOS-Intel-x86_64.zip
+PhotoArchiveManager-0.1.1-Windows-x86_64.zip
 SHA256SUMS.txt
 ```
 
@@ -41,7 +41,7 @@ SHA256SUMS.txt
 - Windows ZIP 包含 x86_64 GUI 程序、中英双语文档，以及 Windows ExifTool/Perl 许可证文本。
 - 每个包都包含中英双语的 `PACKAGE-INFO.txt`，说明平台和当前验收状态。根目录的 `SHA256SUMS.txt` 列出每个 ZIP 的摘要。
 
-`.app` 尚未签名或公证。Gatekeeper 行为、干净系统启动、完整工作流程和分发验收均未完成。Windows 可执行文件由 macOS 交叉编译，尚未完成 Windows 实机验收。请将这些产物视为开发构建。
+打包时对完整应用做临时签名并验证资源完整性。临时签名无法证明开发者身份，下载后仍可能被系统拦截。公开分发还需 Developer ID 签名与公证。Gatekeeper 行为、干净系统启动、完整工作流程和分发验收均未完成。Windows 可执行文件由 macOS 交叉编译，尚未完成 Windows 实机验收。请将这些产物视为开发构建。
 
 ## 按平台单独构建
 
