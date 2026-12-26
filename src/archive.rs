@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
-    io::{self, Read, Seek, SeekFrom, Write},
+    io::{self, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::SystemTime,
@@ -452,7 +452,7 @@ pub fn create_and_verify_with_restore(
         });
     }
 
-    let partial = loop {
+    let (partial, file) = loop {
         let suffix = NEXT_PARTIAL.fetch_add(1, Ordering::Relaxed);
         let partial = output_directory.join(format!(
             ".{}.{}.{}.partial",
@@ -463,13 +463,16 @@ pub fn create_and_verify_with_restore(
             std::process::id(),
             suffix
         ));
-        if fs::symlink_metadata(&partial).is_err() {
-            break partial;
+        match File::create_new(&partial) {
+            Ok(file) => break (partial, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("无法创建临时 7z：{error}")),
         }
     };
     let mut cleanup = RemoveOnDrop(vec![partial.clone()]);
-    let mut writer =
-        ArchiveWriter::create(&partial).map_err(|error| format!("无法创建临时 7z：{error}"))?;
+    // The encoder emits one 16-byte block at a time.
+    let mut writer = ArchiveWriter::new(BufWriter::with_capacity(BUFFER_SIZE, file))
+        .map_err(|error| format!("无法创建临时 7z：{error}"))?;
     writer.set_content_methods(vec![
         AesEncoderOptions::new(Password::from(password)).into(),
         EncoderMethod::COPY.into(),
@@ -524,9 +527,9 @@ pub fn create_and_verify_with_restore(
     }
     writer
         .finish()
-        .map_err(|error| format!("7z 编码器无法完成归档：{error}"))?;
-    File::open(&partial)
-        .and_then(|file| file.sync_all())
+        .map_err(|error| format!("7z 编码器无法完成归档：{error}"))?
+        .get_ref()
+        .sync_all()
         .map_err(|error| format!("无法同步临时归档：{error}"))?;
 
     let final_scan = scan_sources(&[source.clone()], control, |_| {})

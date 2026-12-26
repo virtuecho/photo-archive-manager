@@ -15,6 +15,7 @@ The app has eight directly accessible stages: scan folders; set extension-based 
 - Metadata inspection reads GPS and capture-time fields through the bundled ExifTool runtime. It distinguishes missing, partial, invalid, unsupported, and read-error states. A user may acknowledge a warning without changing the field state.
 - Duplicate review finds byte-identical files and image candidates for JPEG, PNG, HEIC, and HEIF. Candidate groups can be previewed side by side and excluded. Video does not participate in perceptual-hash comparison.
 - Archive creation uses encrypted 7z Store mode, supports split volumes, and checks paths and SHA-256 before committing. Optional isolated restore verification rereads restored files. A resumed archive task requires the password again and rebuilds from the beginning.
+- The archive writer creates its temporary file exclusively and buffers small writes in 1 MiB batches before syncing the completed archive.
 - The interface supports US English and Simplified Chinese. English is the first-run default; the visible **English** and **中文** controls switch immediately without restarting and remember the selection.
 
 ## Build and package outputs
