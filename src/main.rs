@@ -861,18 +861,11 @@ impl PhotoArchiveApp {
                 crate::i18n::text("Unmapped files will not be copied. Return to stage ② to assign destination folders to these extensions.", "未映射文件不会被复制。可返回②为这些扩展名指定目标目录。"),
             );
         }
-        let successful: std::collections::BTreeSet<(PathBuf, PathBuf)> = self
+        let passed = self
             .copy_results
             .iter()
             .filter(|item| item.result.is_ok())
-            .map(|item| (item.source.clone(), item.destination.clone()))
-            .collect();
-        let retry_items: Vec<RoutedFile> = plan
-            .items
-            .iter()
-            .filter(|item| !successful.contains(&(item.source.clone(), item.destination.clone())))
-            .cloned()
-            .collect();
+            .count();
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let blocked = self.work_running
@@ -897,7 +890,7 @@ impl PhotoArchiveApp {
                 && ui
                     .add_enabled(
                         !self.work_running
-                            && !retry_items.is_empty()
+                            && passed < plan.items.len()
                             && plan.overlap == 0
                             && plan.duplicate_targets == 0,
                         eframe::egui::Button::new(crate::i18n::text(
@@ -907,7 +900,7 @@ impl PhotoArchiveApp {
                     )
                     .clicked()
             {
-                self.start_copy(retry_items.clone(), true, false);
+                self.start_copy(plan.items.clone(), true, false);
             }
             if self.work_running
                 && self.work_kind == Some(WorkKind::Copy)
@@ -3169,7 +3162,7 @@ impl PhotoArchiveApp {
 
     fn start_copy(
         &mut self,
-        items: Vec<RoutedFile>,
+        mut items: Vec<RoutedFile>,
         preserve_existing: bool,
         resume_existing: bool,
     ) {
@@ -3188,9 +3181,18 @@ impl PhotoArchiveApp {
             return;
         }
         self.invalidate_after_copy_change();
-        if !preserve_existing {
+        self.copy_planned = items.len();
+        if preserve_existing {
+            // Persist the full plan above so a restart can verify earlier successes.
+            self.copy_results.retain(|item| item.result.is_ok());
+            let completed: std::collections::HashSet<_> = self
+                .copy_results
+                .iter()
+                .map(|item| (&item.source, &item.destination))
+                .collect();
+            items.retain(|item| !completed.contains(&(&item.source, &item.destination)));
+        } else {
             self.copy_results.clear();
-            self.copy_planned = items.len();
         }
         self.work_completed = 0;
         self.work_total = items.len();
@@ -3392,16 +3394,7 @@ impl PhotoArchiveApp {
                     self.work_kind = None;
                     self.work_receiver = None;
                     self.work_control = None;
-                    for result in results {
-                        if let Some(existing) = self.copy_results.iter_mut().find(|existing| {
-                            existing.source == result.source
-                                && existing.destination == result.destination
-                        }) {
-                            *existing = result;
-                        } else {
-                            self.copy_results.push(result);
-                        }
-                    }
+                    self.copy_results.extend(results);
                     if !cancelled && self.copy_results.iter().all(|item| item.result.is_ok()) {
                         self.pending_copy_resume = None;
                         if let Err(error) = checkpoint::clear_pending_copy() {
