@@ -298,6 +298,8 @@ struct PhotoArchiveApp {
     stage: usize,
     language: i18n::Language,
     roots: Vec<SourceRoot>,
+    dropped_folder: Option<PathBuf>,
+    drop_error: Option<String>,
     selected_root: Option<usize>,
     scan_receiver: Option<Receiver<ScanMessage>>,
     cancel_scan: Option<TaskControl>,
@@ -391,6 +393,7 @@ impl eframe::App for PhotoArchiveApp {
                 });
             });
             ui.separator();
+            self.drop_inputs(ui);
             let available = ui.available_size();
             let content_height = (available.y - 145.0).max(0.0);
             ui.allocate_ui_with_layout(
@@ -454,6 +457,105 @@ impl eframe::App for PhotoArchiveApp {
 }
 
 impl PhotoArchiveApp {
+    fn add_sources(&mut self, paths: Vec<PathBuf>) {
+        let mut changed = false;
+        for path in paths {
+            match insert_source_root(&mut self.roots, path) {
+                Ok(added) => changed |= added,
+                Err(error) => self.drop_error = Some(error),
+            }
+        }
+        if changed {
+            self.selected_root = None;
+            self.invalidate_copy_plan();
+            self.last_scan = None;
+            self.status = i18n::text(
+                "Sources updated. Start a new scan.",
+                "来源已更新，请重新扫描。",
+            )
+            .into();
+        } else {
+            self.status = i18n::text("Sources unchanged.", "来源保持不变。").into();
+        }
+    }
+
+    fn drop_inputs(&mut self, ui: &mut eframe::egui::Ui) {
+        let files = ui
+            .ctx()
+            .input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
+        if self.work_running
+            || self.scanning
+            || self.candidate_preview_paths.is_some()
+            || self.show_licenses
+        {
+            self.dropped_folder = None;
+            return;
+        }
+        if !files.is_empty() {
+            self.dropped_folder = None;
+            self.drop_error = None;
+            let paths: Vec<_> = files.iter().map(|file| file.path().to_owned()).collect();
+            if paths.iter().any(|path| path.is_symlink()) {
+                self.drop_error = Some(
+                    i18n::text(
+                        "Drop the original files or folders instead of symbolic links.",
+                        "请拖入原始文件或目录，跳过符号链接。",
+                    )
+                    .into(),
+                );
+            } else if self.stage == 0 {
+                self.add_sources(paths);
+            } else if self.stage == 4 && paths.iter().all(|path| path.is_file()) {
+                self.metadata_directory = None;
+                self.start_metadata(MetadataInput::Files(paths));
+            } else if self.stage == 2 {
+                self.drop_error = Some(
+                    i18n::text("Add files in Source Selection.", "请到来源选择添加文件。").into(),
+                );
+            } else if paths.len() == 1 && paths[0].is_dir() {
+                self.dropped_folder = paths.into_iter().next();
+                self.show_handoff = false;
+            } else {
+                self.drop_error = Some(i18n::text("Drop one folder here. Individual files are supported in Source Selection and Metadata Review.", "此处请拖入一个目录。单个文件可拖到来源选择或元数据检查。").into());
+            }
+        }
+        if let Some(error) = &self.drop_error {
+            ui.colored_label(eframe::egui::Color32::DARK_RED, error);
+        }
+        if let Some(path) = &self.dropped_folder {
+            let label = crate::tr_format!(
+                "Choose a folder button below for {}",
+                "点击下方对应的目录按钮来使用 {}",
+                path.display()
+            );
+            ui.horizontal(|ui| {
+                if ui.button(i18n::text("Cancel drop", "取消拖入")).clicked() {
+                    self.dropped_folder = None;
+                }
+                ui.add(eframe::egui::Label::new(label).truncate());
+            });
+        } else if self.stage != 2 {
+            ui.weak(match self.stage {
+                0 => i18n::text(
+                    "Drop files or folders anywhere in this window.",
+                    "可将文件或文件夹拖入窗口。",
+                ),
+                4 => i18n::text(
+                    "Drop a folder to select it, or drop files to inspect them now.",
+                    "拖入一个目录可选中它，拖入文件可直接检查。",
+                ),
+                5 => i18n::text(
+                    "Drop a folder to select it for review.",
+                    "拖入一个文件夹作为待检查目录。",
+                ),
+                _ => i18n::text(
+                    "Drop a folder, then choose the folder button to assign it.",
+                    "拖入文件夹，再点击对应的目录按钮指定用途。",
+                ),
+            });
+        }
+    }
+
     fn source_selection(&mut self, ui: &mut eframe::egui::Ui) {
         ui.label(crate::i18n::text("Add one or more folders. The read-only scan includes regular files and skips symbolic links.", "可添加多个来源目录。扫描以只读方式处理常规文件，跳过符号链接。"));
         ui.add_space(8.0);
@@ -462,28 +564,12 @@ impl PhotoArchiveApp {
             if ui
                 .add_enabled(
                     !self.scanning && !self.work_running,
-                    eframe::egui::Button::new(crate::i18n::text("Add Source Folder…", "添加来源文件夹…")),
+                    eframe::egui::Button::new(i18n::text("Add source folder…", "添加来源文件夹…")),
                 )
                 .clicked()
+                && let Some(path) = rfd::FileDialog::new().pick_folder()
             {
-                if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                    match insert_source_root(&mut self.roots, path.clone()) {
-                        Ok(true) => {
-                            let canonical = fs::canonicalize(path).ok();
-                            self.selected_root = self
-                                .roots
-                                .iter()
-                                .position(|root| Some(&root.path) == canonical.as_ref());
-                            self.invalidate_copy_plan();
-                            self.last_scan = None;
-                            self.status = crate::i18n::text("Source folder added. Previous scan results and dependent results were cleared.", "已添加来源目录；旧扫描与依赖结果已清除。").into();
-                        }
-                        Ok(false) => {
-                            self.status = crate::i18n::text("This folder is already included in a source. No need to add it again.", "该目录已包含在现有来源中，无需重复添加。").into()
-                        }
-                        Err(error) => self.status = error,
-                    }
-                }
+                self.add_sources(vec![path]);
             }
             let can_remove = self
                 .selected_root
@@ -491,7 +577,10 @@ impl PhotoArchiveApp {
             if ui
                 .add_enabled(
                     can_remove && !self.scanning && !self.work_running,
-                    eframe::egui::Button::new(crate::i18n::text("Remove Selected Folder", "移除选中目录")),
+                    eframe::egui::Button::new(crate::i18n::text(
+                        "Remove selected source",
+                        "移除所选来源",
+                    )),
                 )
                 .clicked()
             {
@@ -499,7 +588,11 @@ impl PhotoArchiveApp {
                     self.roots.remove(index);
                     self.invalidate_copy_plan();
                     self.last_scan = None;
-                    self.status = crate::i18n::text("Source folder removed. Previous scan results and dependent results were cleared.", "已移除来源目录；旧扫描与依赖结果已清除。").into();
+                    self.status = crate::i18n::text(
+                        "Source removed. Scan again to update the manifest.",
+                        "已移除来源，请重新扫描。",
+                    )
+                    .into();
                 }
             }
             if ui
@@ -514,13 +607,16 @@ impl PhotoArchiveApp {
         });
 
         ui.add_space(8.0);
-        ui.label(crate::i18n::text("Source Folders", "来源目录"));
+        ui.label(crate::i18n::text("Sources", "来源文件"));
         eframe::egui::ScrollArea::vertical()
             .id_salt("source-roots")
             .max_height(180.0)
             .show(ui, |ui| {
                 if self.roots.is_empty() {
-                    ui.weak(crate::i18n::text("No folders added yet", "尚未添加目录"));
+                    ui.weak(crate::i18n::text(
+                        "Drop files or folders here",
+                        "可将文件或目录拖到此处",
+                    ));
                 }
                 let mut selected_index = None;
                 for (index, root) in self.roots.iter().enumerate() {
@@ -712,34 +808,30 @@ impl PhotoArchiveApp {
                                         .into()
                                 }),
                         );
-                        if ui
-                            .add_enabled(
-                                !self.work_running,
-                                eframe::egui::Button::new(crate::i18n::text(
-                                    "Choose Destination Folder…",
-                                    "选择目标文件夹…",
-                                )),
-                            )
-                            .clicked()
-                        {
-                            if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                                match fs::canonicalize(&path) {
-                                    Ok(path) => {
-                                        if route.destination.as_ref() != Some(&path) {
-                                            route.destination = Some(path);
-                                            routes_changed = true;
-                                        }
+                        if let Some(path) = folder_input(
+                            ui,
+                            !self.work_running && !self.scanning,
+                            i18n::text("Choose Destination Folder…", "选择目标文件夹…"),
+                            &mut self.dropped_folder,
+                            false,
+                        ) {
+                            match fs::canonicalize(&path) {
+                                Ok(path) => {
+                                    if route.destination.as_ref() != Some(&path) {
+                                        route.destination = Some(path);
+                                        routes_changed = true;
                                     }
-                                    Err(error) => {
-                                        self.status = crate::tr_format!(
-                                            "Could not resolve destination folder {}: {error}",
-                                            "无法解析目标目录 {}：{error}",
-                                            path.display()
-                                        );
-                                    }
+                                }
+                                Err(error) => {
+                                    self.status = crate::tr_format!(
+                                        "Could not resolve destination folder {}: {error}",
+                                        "无法解析目标目录 {}：{error}",
+                                        path.display()
+                                    );
                                 }
                             }
                         }
+
                         if !required_extensions.contains(&route.extension)
                             && ui
                                 .add_enabled(
@@ -1029,42 +1121,34 @@ impl PhotoArchiveApp {
         ui.separator();
         ui.label(crate::i18n::text("Independent verification: choose a source folder and an organized folder. Match relative paths and compare file counts, missing and extra files, and SHA-256.", "独立校验：选择一个来源文件夹和一个整理后文件夹，按相对路径匹配并核对文件数、缺失/多余文件及 SHA-256。"));
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(
-                    !self.work_running,
-                    eframe::egui::Button::new(crate::i18n::text(
-                        "Choose Source Folder…",
-                        "选择来源文件夹…",
-                    )),
-                )
-                .clicked()
-            {
-                if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                    let selected = fs::canonicalize(&path).ok();
-                    if self.direct_verify_source != selected {
-                        self.direct_verify_source = selected;
-                        self.clear_verify_results();
-                    }
+            if let Some(path) = folder_input(
+                ui,
+                !self.work_running && !self.scanning,
+                i18n::text("Choose Source Folder…", "选择来源文件夹…"),
+                &mut self.dropped_folder,
+                false,
+            ) {
+                let selected = fs::canonicalize(&path).ok();
+                if self.direct_verify_source != selected {
+                    self.direct_verify_source = selected;
+                    self.clear_verify_results();
                 }
             }
-            if ui
-                .add_enabled(
-                    !self.work_running,
-                    eframe::egui::Button::new(crate::i18n::text(
-                        "Choose Destination Folder…",
-                        "选择目标文件夹…",
-                    )),
-                )
-                .clicked()
-            {
-                if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                    let selected = fs::canonicalize(&path).ok();
-                    if self.direct_verify_target != selected {
-                        self.direct_verify_target = selected;
-                        self.clear_verify_results();
-                    }
+
+            if let Some(path) = folder_input(
+                ui,
+                !self.work_running && !self.scanning,
+                i18n::text("Choose Destination Folder…", "选择目标文件夹…"),
+                &mut self.dropped_folder,
+                false,
+            ) {
+                let selected = fs::canonicalize(&path).ok();
+                if self.direct_verify_target != selected {
+                    self.direct_verify_target = selected;
+                    self.clear_verify_results();
                 }
             }
+
             if ui
                 .add_enabled(
                     !self.work_running
@@ -1204,35 +1288,33 @@ impl PhotoArchiveApp {
             {
                 self.start_metadata_for_copies();
             }
-            if ui
-                .add_enabled(
-                    !self.work_running,
-                    eframe::egui::Button::new(crate::i18n::text(
-                        "Choose Current Organized Folder…",
-                        "选择当前整理目录…",
-                    )),
-                )
-                .clicked()
-            {
-                if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                    match fs::canonicalize(&path) {
-                        Ok(path) => {
-                            self.metadata_directory = Some(path);
-                            self.metadata_results.clear();
-                            self.metadata_previous_results.clear();
-                            self.resolved_metadata_fields.clear();
-                            self.accepted_metadata_warnings.clear();
-                        }
-                        Err(error) => {
-                            self.status = crate::tr_format!(
-                                "Could not read selected folder {}: {error}",
-                                "无法读取所选目录 {}：{error}",
-                                path.display()
-                            );
-                        }
+            if let Some(path) = folder_input(
+                ui,
+                !self.work_running && !self.scanning,
+                i18n::text("Choose Current Organized Folder…", "选择当前整理目录…"),
+                &mut self.dropped_folder,
+                true,
+            ) {
+                match fs::canonicalize(&path) {
+                    Ok(path) => {
+                        self.show_handoff = false;
+                        self.status.clear();
+                        self.metadata_directory = Some(path);
+                        self.metadata_results.clear();
+                        self.metadata_previous_results.clear();
+                        self.resolved_metadata_fields.clear();
+                        self.accepted_metadata_warnings.clear();
+                    }
+                    Err(error) => {
+                        self.status = crate::tr_format!(
+                            "Could not read selected folder {}: {error}",
+                            "无法读取所选目录 {}：{error}",
+                            path.display()
+                        );
                     }
                 }
             }
+
             if ui
                 .add_enabled(
                     !self.work_running && self.metadata_directory.is_some(),
@@ -1466,34 +1548,32 @@ impl PhotoArchiveApp {
     fn duplicates_stage(&mut self, ui: &mut eframe::egui::Ui) {
         ui.label(crate::i18n::text("Rescan the selected folder and read trusted capture times. Matching SHA-256 means identical bytes. Nearby times and pHash produce candidates for manual review only; files are never deleted automatically.", "重新扫描所选目录并读取可信拍摄时间。SHA-256 相同表示字节完全相同；时间接近与 pHash 只产生人工审核候选，不会自动删除文件。"));
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(
-                    !self.work_running,
-                    eframe::egui::Button::new(crate::i18n::text(
-                        "Choose Folder to Review…",
-                        "选择待检查目录…",
-                    )),
-                )
-                .clicked()
-            {
-                if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                    match fs::canonicalize(&path) {
-                        Ok(path) => {
-                            self.duplicate_directory = Some(path);
-                            self.duplicate_report = None;
-                            self.clear_saved_review();
-                            self.clear_candidate_preview();
-                        }
-                        Err(error) => {
-                            self.status = crate::tr_format!(
-                                "Could not read selected folder {}: {error}",
-                                "无法读取所选目录 {}：{error}",
-                                path.display()
-                            );
-                        }
+            if let Some(path) = folder_input(
+                ui,
+                !self.work_running && !self.scanning,
+                i18n::text("Choose Folder to Review…", "选择待检查目录…"),
+                &mut self.dropped_folder,
+                true,
+            ) {
+                match fs::canonicalize(&path) {
+                    Ok(path) => {
+                        self.show_handoff = false;
+                        self.status.clear();
+                        self.duplicate_directory = Some(path);
+                        self.duplicate_report = None;
+                        self.clear_saved_review();
+                        self.clear_candidate_preview();
+                    }
+                    Err(error) => {
+                        self.status = crate::tr_format!(
+                            "Could not read selected folder {}: {error}",
+                            "无法读取所选目录 {}：{error}",
+                            path.display()
+                        );
                     }
                 }
             }
+
             if ui
                 .add_enabled(
                     !self.work_running && self.duplicate_directory.is_some(),
@@ -1821,32 +1901,27 @@ impl PhotoArchiveApp {
             }
         }
         let mut mappings_changed = false;
-        if ui
-            .add_enabled(
-                !self.work_running,
-                eframe::egui::Button::new(crate::i18n::text(
-                    "Add Organized Folder…",
-                    "添加本地整理文件夹…",
-                )),
-            )
-            .clicked()
-        {
-            if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                match fs::canonicalize(&path) {
-                    Ok(path) => {
-                        self.backup_mappings.push(BackupMapping {
-                            source: Some(path),
-                            targets: Vec::new(),
-                        });
-                        mappings_changed = true;
-                    }
-                    Err(error) => {
-                        self.status = crate::tr_format!(
-                            "Could not read selected source {}: {error}",
-                            "无法读取所选来源 {}：{error}",
-                            path.display()
-                        );
-                    }
+        if let Some(path) = folder_input(
+            ui,
+            !self.work_running && !self.scanning,
+            i18n::text("Add Organized Folder…", "添加本地整理文件夹…"),
+            &mut self.dropped_folder,
+            false,
+        ) {
+            match fs::canonicalize(&path) {
+                Ok(path) => {
+                    self.backup_mappings.push(BackupMapping {
+                        source: Some(path),
+                        targets: Vec::new(),
+                    });
+                    mappings_changed = true;
+                }
+                Err(error) => {
+                    self.status = crate::tr_format!(
+                        "Could not read selected source {}: {error}",
+                        "无法读取所选来源 {}：{error}",
+                        path.display()
+                    );
                 }
             }
         }
@@ -1876,17 +1951,13 @@ impl PhotoArchiveApp {
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(
-                            !self.work_running,
-                            eframe::egui::Button::new(crate::i18n::text(
-                                "Choose / Change Source…",
-                                "选择/更改来源…",
-                            )),
-                        )
-                        .clicked()
-                        && let Some(path) = rfd::FileDialog::new().pick_folder()
-                    {
+                    if let Some(path) = folder_input(
+                        ui,
+                        !self.work_running && !self.scanning,
+                        i18n::text("Choose / Change Source…", "选择/更改来源…"),
+                        &mut self.dropped_folder,
+                        false,
+                    ) {
                         match fs::canonicalize(&path) {
                             Ok(path) => {
                                 if mapping.source.as_ref() != Some(&path) {
@@ -1929,17 +2000,13 @@ impl PhotoArchiveApp {
                         }
                     });
                 }
-                if ui
-                    .add_enabled(
-                        !self.work_running,
-                        eframe::egui::Button::new(crate::i18n::text(
-                            "+ Add Backup Destination Folder…",
-                            "+ 添加备份目标文件夹…",
-                        )),
-                    )
-                    .clicked()
-                    && let Some(path) = rfd::FileDialog::new().pick_folder()
-                {
+                if let Some(path) = folder_input(
+                    ui,
+                    !self.work_running && !self.scanning,
+                    i18n::text("+ Add Backup Destination Folder…", "+ 添加备份目标文件夹…"),
+                    &mut self.dropped_folder,
+                    false,
+                ) {
                     match fs::canonicalize(&path) {
                         Ok(path) => {
                             if !mapping.targets.contains(&path) {
@@ -2181,17 +2248,13 @@ impl PhotoArchiveApp {
             crate::i18n::text("If the size limit is exceeded, the archive is split into .7z.001/.002… volumes. Together they form one logical archive; keep all volumes in the same folder and make sure none are missing.", "超过单卷大小时会输出 .7z.001/.002… 卷集；它们是一份逻辑归档，请保持所有卷同目录并确保卷齐全。"),
         );
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    !self.work_running,
-                    eframe::egui::Button::new(crate::i18n::text(
-                        "Choose Archive Source Folder…",
-                        "选择归档来源文件夹…",
-                    )),
-                )
-                .clicked()
-                && let Some(path) = rfd::FileDialog::new().pick_folder()
-            {
+            if let Some(path) = folder_input(
+                ui,
+                !self.work_running && !self.scanning,
+                i18n::text("Choose Archive Source Folder…", "选择归档来源文件夹…"),
+                &mut self.dropped_folder,
+                false,
+            ) {
                 match fs::canonicalize(&path) {
                     Ok(path) => {
                         let default_name = default_archive_name(&path);
@@ -2216,17 +2279,13 @@ impl PhotoArchiveApp {
             ));
         });
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    !self.work_running,
-                    eframe::egui::Button::new(crate::i18n::text(
-                        "Choose Output Folder…",
-                        "选择输出目录…",
-                    )),
-                )
-                .clicked()
-                && let Some(path) = rfd::FileDialog::new().pick_folder()
-            {
+            if let Some(path) = folder_input(
+                ui,
+                !self.work_running && !self.scanning,
+                i18n::text("Choose Output Folder…", "选择输出目录…"),
+                &mut self.dropped_folder,
+                false,
+            ) {
                 match fs::canonicalize(&path) {
                     Ok(path) => {
                         archive_inputs_changed |=
@@ -4799,6 +4858,8 @@ impl PhotoArchiveApp {
             }
             self.clear_candidate_preview();
             self.show_handoff = false;
+            self.dropped_folder = None;
+            self.drop_error = None;
             self.stage = stage;
         }
     }
@@ -4809,6 +4870,8 @@ impl PhotoArchiveApp {
         if let Some(stage) = self.pending_stage.take() {
             self.clear_candidate_preview();
             self.show_handoff = false;
+            self.dropped_folder = None;
+            self.drop_error = None;
             self.stage = stage;
             true
         } else {
@@ -4923,6 +4986,24 @@ impl Drop for PhotoArchiveApp {
     }
 }
 
+fn folder_input(
+    ui: &mut eframe::egui::Ui,
+    enabled: bool,
+    label: &str,
+    pending: &mut Option<PathBuf>,
+    single: bool,
+) -> Option<PathBuf> {
+    let button = eframe::egui::Button::new(label).selected(pending.is_some());
+    let clicked = ui.add_enabled(enabled, button).clicked();
+    if enabled && (clicked || (single && pending.is_some())) {
+        pending
+            .take()
+            .or_else(|| rfd::FileDialog::new().pick_folder())
+    } else {
+        None
+    }
+}
+
 fn insert_source_root(roots: &mut Vec<SourceRoot>, path: PathBuf) -> Result<bool, String> {
     let canonical = fs::canonicalize(&path).map_err(|error| {
         crate::tr_format!(
@@ -4931,10 +5012,10 @@ fn insert_source_root(roots: &mut Vec<SourceRoot>, path: PathBuf) -> Result<bool
             path.display()
         )
     })?;
-    if !canonical.is_dir() {
+    if !canonical.is_dir() && !canonical.is_file() {
         return Err(crate::tr_format!(
-            "Selected path is not a folder: {}",
-            "所选路径不是目录：{}",
+            "Choose a regular file or folder: {}",
+            "请选择常规文件或目录：{}",
             canonical.display()
         ));
     }
@@ -5130,6 +5211,22 @@ fn scan_sources(
     let mut summary = ScanSummary::default();
     let mut progress = ScanProgress::default();
     for (source_id, root) in roots.iter().enumerate() {
+        if let Ok(metadata) = fs::symlink_metadata(root)
+            && metadata.is_file()
+        {
+            if !control.checkpoint() {
+                return Err(progress);
+            }
+            record_file(
+                &mut summary,
+                &mut progress,
+                source_id,
+                root.parent().unwrap_or(Path::new("")),
+                root.clone(),
+                metadata,
+            );
+            continue;
+        }
         let mut pending = vec![root.clone()];
         while let Some(directory) = pending.pop() {
             if !control.checkpoint() {
@@ -5168,31 +5265,7 @@ fn scan_sources(
                 } else if file_type.is_dir() {
                     pending.push(path);
                 } else if file_type.is_file() {
-                    let size = metadata.len();
-                    let extension = path
-                        .extension()
-                        .and_then(|extension| extension.to_str())
-                        .filter(|extension| !extension.is_empty())
-                        .map(str::to_ascii_uppercase)
-                        .unwrap_or_else(|| {
-                            crate::i18n::text("(no extension)", "(无扩展名)").into()
-                        });
-                    let relative_path = path
-                        .strip_prefix(root)
-                        .map(Path::to_path_buf)
-                        .unwrap_or_else(|_| path.clone());
-                    summary.bytes = summary.bytes.saturating_add(size);
-                    *summary.by_extension.entry(extension.clone()).or_default() += 1;
-                    summary.files.push(FileRecord {
-                        source_id,
-                        path,
-                        relative_path,
-                        size,
-                        modified: metadata.modified().ok(),
-                        extension,
-                    });
-                    progress.files += 1;
-                    progress.bytes = progress.bytes.saturating_add(size);
+                    record_file(&mut summary, &mut progress, source_id, root, path, metadata);
                     if progress.files % 128 == 0 {
                         report(progress);
                     }
@@ -5208,6 +5281,39 @@ fn scan_sources(
     summary.files.sort_by(|a, b| a.path.cmp(&b.path));
     report(progress);
     Ok(summary)
+}
+
+fn record_file(
+    summary: &mut ScanSummary,
+    progress: &mut ScanProgress,
+    source_id: usize,
+    base: &Path,
+    path: PathBuf,
+    metadata: fs::Metadata,
+) {
+    let size = metadata.len();
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .filter(|extension| !extension.is_empty())
+        .map(str::to_ascii_uppercase)
+        .unwrap_or_else(|| crate::i18n::text("(no extension)", "(无扩展名)").into());
+    let relative_path = path
+        .strip_prefix(base)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|_| path.clone());
+    summary.bytes = summary.bytes.saturating_add(size);
+    *summary.by_extension.entry(extension.clone()).or_default() += 1;
+    summary.files.push(FileRecord {
+        source_id,
+        path,
+        relative_path,
+        size,
+        modified: metadata.modified().ok(),
+        extension,
+    });
+    progress.files += 1;
+    progress.bytes = progress.bytes.saturating_add(size);
 }
 
 fn record_scan_error(summary: &mut ScanSummary, path: &Path, error: impl std::fmt::Display) {
@@ -5768,6 +5874,18 @@ mod tests {
         assert!(summary.files.iter().all(|file| file.modified.is_some()));
         assert!(summary.files.iter().all(|file| !file.extension.is_empty()));
 
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn single_file_source_scans_only_the_selected_file() {
+        let root = temp_dir();
+        let photo = root.join("one.jpg");
+        fs::write(&photo, b"sample").unwrap();
+        fs::write(root.join("other.jpg"), b"other").unwrap();
+        let scan = scan_sources(&[photo], &TaskControl::default(), |_| {}).unwrap();
+        assert_eq!(scan.files.len(), 1);
+        assert_eq!(scan.files[0].relative_path, Path::new("one.jpg"));
         fs::remove_dir_all(root).unwrap();
     }
 

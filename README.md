@@ -22,6 +22,8 @@ Completion leaves results on screen. Continue at the bottom or use the tabs to r
 
 Compare photos opens a centered two-column viewer. Hover over a shortened path to see it in full. Press Esc, click Close, or click outside to return to your place.
 
+Drop files or folders into Source Selection. Metadata Review reads dropped files immediately or selects one dropped folder. Duplicate Review accepts a folder. In routing, verification, backup and archive, drop one folder and click the button for its role. Start the task separately.
+
 ## Install from a release
 
 Choose the ZIP for your computer. On a Mac, check **About This Mac** for an Apple chip (arm64) or Intel processor (x86_64). Extract the ZIP and drag **Photo Archive Manager.app** to Applications. On Windows x86_64, extract the whole folder and open `photo-archive-manager.exe`.
