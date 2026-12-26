@@ -27,6 +27,9 @@ Use this checklist for each release candidate. Record actual results and evidenc
 
 ## Scan, organization, and verification
 
+- [ ] Drop one file from Finder or Explorer into Source Selection and verify only that file is listed. Assign a dropped folder to a specific backup destination.
+- [ ] Review more than 80 metadata entries. Confirm completion keeps the list visible and the last item is reachable by page number.
+- [ ] Close a comparison with Esc and check that the same pair remains in view.
 - [ ] Scan parent and child folders together; confirm files are not counted twice and symbolic-link loops are not followed.
 - [ ] Route HEIC, MOV, and JPEG to one folder and RAW to another; check unmapped types are reported and same-name destination files are not overwritten.
 - [ ] Confirm default system-file exclusions and the option to include them; regular hidden files and sidecars remain available.
@@ -42,7 +45,7 @@ Use this checklist for each release candidate. Record actual results and evidenc
 - [ ] Compare trusted capture times, timezone handling, and known different cameras; filesystem timestamps must not be presented as capture times.
 - [ ] Confirm byte-identical files are reported without deletion, while visual candidates remain reviewable and can be excluded.
 - [ ] Test real phone and camera HEIC/HEIF samples, orientation, previews, perceptual hashes, and the 50-megapixel decode limit.
-- [ ] Exclude a duplicate candidate, restart the app, and confirm the review decision is restored and changed decisions update the manifest.
+- [ ] Exclude a duplicate candidate, save the review, restart the app, and confirm the review decision is restored and changed decisions update the manifest.
 
 ## Backups and encrypted archives
 

@@ -30,6 +30,7 @@ The ZIP packager sorts entries, fixes their timestamps, includes checksums, and 
 - The macOS Intel target has a Rosetta smoke check for the app and its embedded ExifTool. This does not replace testing on Intel hardware.
 - The Windows x86_64 app is cross-compiled and checked for the GUI subsystem and unexpected MinGW runtime DLL imports. It has not yet been run through full workflows on Windows.
 - On macOS 14.7.5, the previous package layout failed strict signature verification with a missing resource seal. Both rebuilt ZIPs passed after extraction and displayed a main window on Apple Silicon (Intel via Rosetta). Gatekeeper rejected the ad-hoc build in a distribution assessment. A local launch does not guarantee launch after downloading.
+- For 0.1.2, 55 standard tests and two ExifTool fixture tests passed. A separate simulated UI run exercised drops, the last page of an 88-item list, navigation, preview loading and Escape. Native Finder and Explorer drag gestures still need hands-on verification.
 - For 0.1.1, 54 standard tests passed. The three opt-in tests also passed separately using generated JPEG and MOV metadata samples and a 2,000,000,001-byte archive input. The optimized split-and-verify test took 17.85 seconds on the build host. This is a synthetic test, not a throughput estimate for a photo library.
 - HEIC/HEIF preview decoding has been exercised with generated HEIC samples. Real camera and phone sample coverage is still needed.
 
