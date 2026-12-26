@@ -15,6 +15,6 @@ if [[ "$host" != "aarch64-apple-darwin" ]]; then
 fi
 
 ./scripts/build-macos-arm64.sh
-./scripts/build-macos-x86_64.sh
-./scripts/build-windows-x86_64.sh
+./scripts/build-macos-x86_64.sh --prepared
+./scripts/build-windows-x86_64.sh --prepared
 python3 ./scripts/package-releases.py

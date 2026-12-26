@@ -12,7 +12,7 @@ Run this command on an Apple Silicon Mac with Rust targets for macOS arm64, macO
 ./scripts/build-releases.sh
 ```
 
-The script runs the platform build entries in sequence. They check formatting, run the locked Rust test suite, and build optimized binaries. It then assembles the app bundle and ZIP files. The macOS arm64 entry requires an Apple Silicon macOS host; Windows is cross-compiled and must still be checked on Windows.
+The script runs the platform build entries in sequence. Formatting and the locked host tests run once for all three optimized builds. Standalone builds run them independently. It then assembles the app bundle and ZIP files. The macOS arm64 entry requires an Apple Silicon macOS host; Windows is cross-compiled and must still be checked on Windows.
 
 ## Stable output locations
 
@@ -62,7 +62,7 @@ The macOS ExifTool payloads are checked against pinned SHA-256 values. Build fla
 - macOS arm64: the native window and file picker have been exercised on the build host. Full offline acceptance on a clean Mac is still outstanding.
 - macOS Intel: the app and ExifTool payload have a Rosetta smoke check, but there is no Intel Mac or clean-machine full-flow acceptance yet.
 - Windows x86_64: the GUI executable and embedded ExifTool package are cross-built and statically checked; Windows runtime and offline acceptance are outstanding.
-- Real-device HEIC/HEIF samples, signing, notarization, Finder launch, and Gatekeeper distribution checks remain open.
+- Real-device HEIC/HEIF samples, Developer ID signing, notarization, Finder launch, and Gatekeeper distribution checks remain open.
 - The archive writer first creates a complete temporary 7z stream and then splits it into volumes. Temporary disk use can approach twice the final archive size; isolated restore verification needs additional space for a restored copy.
 
 See the [clean-machine checklist](acceptance-checklist.md) before calling a package ready to distribute.

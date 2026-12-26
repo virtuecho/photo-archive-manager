@@ -12,7 +12,7 @@
 ./scripts/build-releases.sh
 ```
 
-脚本会依次执行各平台构建入口。入口会检查格式、运行锁定的 Rust 测试套件并构建优化二进制文件，之后创建 `.app` 应用包和 ZIP。macOS arm64 构建入口要求 Apple Silicon macOS 主机；Windows 为交叉编译，仍须在 Windows 上验证。
+脚本会依次执行各平台构建入口。三个优化构建共用一次格式检查和锁定依赖的主机测试，单独执行某个平台的构建脚本时仍会运行这些检查，之后创建 `.app` 应用包和 ZIP。macOS arm64 构建入口要求 Apple Silicon macOS 主机；Windows 为交叉编译，仍须在 Windows 上验证。
 
 ## 固定产物位置
 
@@ -62,7 +62,7 @@ macOS ExifTool payload 会按固定 SHA-256 校验。编译参数会重映射仓
 - macOS arm64：已在构建主机上运行原生窗口和文件选择器；干净 Mac 上的完整离线验收仍待完成。
 - macOS Intel：应用和 ExifTool payload 已通过 Rosetta 冒烟检查，但尚无 Intel Mac 或干净设备全流程验收。
 - Windows x86_64：GUI 程序和内嵌 ExifTool 包已交叉编译并静态检查；Windows 运行和离线验收仍待完成。
-- 真实设备 HEIC/HEIF 样本、签名、公证、Finder 启动和 Gatekeeper 分发检查仍待完成。
+- 真实设备 HEIC/HEIF 样本、Developer ID 签名、公证、Finder 启动和 Gatekeeper 分发检查仍待完成。
 - 归档 writer 会先创建完整的临时 7z 流，再切分成多个卷。临时磁盘用量可能接近最终归档的两倍；隔离还原校验还需要容纳一份还原内容的额外空间。
 
 在宣称产物可以分发前，请按[干净设备验收清单](acceptance-checklist.zh-CN.md)逐项检查。
