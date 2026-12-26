@@ -1679,10 +1679,7 @@ impl PhotoArchiveApp {
                     {
                         ui.group(|ui| {
                             if ui
-                                .button(crate::i18n::text(
-                                    "Side-by-Side Preview (JPEG/PNG)",
-                                    "并排预览（JPEG/PNG）",
-                                ))
+                                .button(crate::i18n::text("Compare photos", "并排预览"))
                                 .clicked()
                             {
                                 preview_request =
@@ -2989,32 +2986,45 @@ impl PhotoArchiveApp {
             }
             Some(Err(TryRecvError::Empty)) | None => {}
         }
-        let Some((first_path, second_path)) = self.candidate_preview_paths.clone() else {
+        let Some((first_path, second_path)) = &self.candidate_preview_paths else {
             return;
         };
-        let mut open = true;
-        eframe::egui::Window::new(crate::i18n::text(
-            "Side-by-Side Candidate Preview",
-            "候选照片并排预览",
-        ))
-        .open(&mut open)
-        .resizable(true)
-        .default_width(960.0)
-        .show(ctx, |ui| {
-            if let Some((first_texture, second_texture)) = &self.candidate_preview_textures {
-                ui.horizontal_top(|ui| {
-                    show_candidate_preview(ui, &first_path, first_texture);
-                    show_candidate_preview(ui, &second_path, second_texture);
+        use eframe::egui;
+        let size = ctx.content_rect().size() * 0.9;
+        let modal = egui::Modal::new(egui::Id::unique("compare-photos"))
+            .frame(
+                egui::Frame::popup(&ctx.style_of(egui::Theme::Light))
+                    .inner_margin(16)
+                    .corner_radius(14),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(size.x.min(1440.0));
+                ui.horizontal(|ui| {
+                    ui.heading(i18n::text("Compare photos", "照片对比"));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .button(i18n::text("Close  ·  Esc", "关闭  ·  Esc"))
+                            .clicked()
+                        {
+                            ui.close();
+                        }
+                    });
                 });
-            } else {
-                ui.spinner();
-                ui.label(crate::i18n::text(
-                    "Reading images and generating previews…",
-                    "正在读取图片并生成预览…",
-                ));
-            }
-        });
-        if !open {
+                ui.add_space(10.0);
+                if let Some((first, second)) = &self.candidate_preview_textures {
+                    let height = (size.y - 110.0).clamp(120.0, 850.0);
+                    ui.columns(2, |cols| {
+                        show_candidate_preview(&mut cols[0], first_path, first, height);
+                        show_candidate_preview(&mut cols[1], second_path, second, height);
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(i18n::text("Loading photos…", "正在加载照片…"));
+                    });
+                }
+            });
+        if modal.should_close() {
             self.clear_candidate_preview();
         }
     }
@@ -5390,23 +5400,38 @@ fn show_candidate_preview(
     ui: &mut eframe::egui::Ui,
     path: &Path,
     preview: &Result<eframe::egui::TextureHandle, String>,
+    height: f32,
 ) {
-    ui.vertical(|ui| {
-        ui.label(path.display().to_string());
-        match preview {
-            Ok(texture) => {
-                let size = texture.size_vec2();
-                let scale = (440.0 / size.x.max(size.y).max(1.0)).min(1.0);
-                ui.image((texture.id(), size * scale));
-            }
-            Err(error) => {
+    use eframe::egui;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate())
+        .on_hover_text(path.display().to_string());
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
+    ui.painter()
+        .rect_filled(rect, 8, egui::Color32::from_rgb(30, 33, 38));
+    match preview {
+        Ok(texture) => {
+            let size = texture.size_vec2();
+            let scale = ((rect.size() - egui::Vec2::splat(16.0)) / size)
+                .min_elem()
+                .min(1.0);
+            let bounds = egui::Rect::from_center_size(rect.center(), size * scale);
+            egui::Image::new(texture).paint_at(ui, bounds);
+        }
+        Err(error) => {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(16.0)), |ui| {
                 ui.colored_label(
-                    eframe::egui::Color32::from_rgb(160, 90, 0),
+                    egui::Color32::WHITE,
                     i18n::localize_dynamic(i18n::current_language(), error),
                 );
-            }
+            });
         }
-    });
+    }
+    ui.add(egui::Label::new(path.display().to_string()).truncate())
+        .on_hover_text(path.display().to_string());
 }
 
 fn saved_copy_item(item: &RoutedFile) -> checkpoint::SavedCopyItem {
