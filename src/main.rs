@@ -383,14 +383,25 @@ impl eframe::App for PhotoArchiveApp {
         eframe::egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading(crate::i18n::text("Photo Archive Manager", "照片归档管理器"));
-                ui.with_layout(eframe::egui::Layout::right_to_left(eframe::egui::Align::Center), |ui| {
-                    let mut changed = ui.selectable_value(&mut self.language, i18n::Language::Chinese, "中文").changed();
-                    changed |= ui.selectable_value(&mut self.language, i18n::Language::English, "English").changed();
-                    if changed {
-                        i18n::set_current_language(self.language);
-                        let _ = i18n::save_preference(self.language);
-                    }
-                });
+                ui.with_layout(
+                    eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                    |ui| {
+                        let mut changed = ui
+                            .selectable_value(&mut self.language, i18n::Language::Chinese, "中文")
+                            .changed();
+                        changed |= ui
+                            .selectable_value(
+                                &mut self.language,
+                                i18n::Language::English,
+                                "English",
+                            )
+                            .changed();
+                        if changed {
+                            i18n::set_current_language(self.language);
+                            let _ = i18n::save_preference(self.language);
+                        }
+                    },
+                );
             });
             ui.separator();
             self.drop_inputs(ui);
@@ -405,29 +416,22 @@ impl eframe::App for PhotoArchiveApp {
                         .auto_shrink([true, false])
                         .show(ui, |ui| {
                             ui.heading(crate::tr_format!(
-                                "Stage {} of 8: {}", "阶段 {} / 8：{}",
+                                "Stage {} of 8: {}",
+                                "阶段 {} / 8：{}",
                                 self.stage + 1,
                                 stage_names()[self.stage]
                             ));
                             ui.add_space(12.0);
-                            if self.stage == 0 {
-                                self.source_selection(ui);
-                            } else if self.stage == 1 {
-                                self.routing_stage(ui);
-                            } else if self.stage == 2 {
-                                self.copy_stage(ui);
-                            } else if self.stage == 3 {
-                                self.verification_stage(ui);
-                            } else if self.stage == 4 {
-                                self.metadata_stage(ui);
-                            } else if self.stage == 5 {
-                                self.duplicates_stage(ui);
-                            } else if self.stage == 6 {
-                                self.backup_stage(ui);
-                            } else if self.stage == 7 {
-                                self.archive_stage(ui);
-                            } else {
-                                ui.label(crate::i18n::text("Unknown stage. Use the navigation below to select a stage again.", "未知阶段状态；请从底部导航重新选择阶段。"));
+                            match self.stage {
+                                0 => self.source_selection(ui),
+                                1 => self.routing_stage(ui),
+                                2 => self.copy_stage(ui),
+                                3 => self.verification_stage(ui),
+                                4 => self.metadata_stage(ui),
+                                5 => self.duplicates_stage(ui),
+                                6 => self.backup_stage(ui),
+                                7 => self.archive_stage(ui),
+                                _ => unreachable!(),
                             }
                             if self.show_handoff {
                                 self.completion_actions(ui);
@@ -722,7 +726,7 @@ impl PhotoArchiveApp {
     }
 
     fn routing_stage(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.label(crate::i18n::text("Choose a destination folder for each scanned extension. Multiple extensions can use the same folder. Unknown extensions are listed and are not discarded automatically.", "为每种已扫描扩展名选择最终目标文件夹。多种扩展名可指向同一文件夹；未知扩展名也会列出，不会自动丢弃。"));
+        ui.label(crate::i18n::text("Assign a folder to each extension. Several extensions can share a folder. The list also includes unknown extensions.", "为每种扩展名选择目标目录。多种扩展名可以共用一个目录，列表也会显示未知扩展名。"));
         let Some(summary) = &self.last_scan else {
             ui.add_space(8.0);
             ui.weak(crate::i18n::text("This session has no source manifest. Add and scan folders in stage ①, then return here.", "此会话还没有来源清单。请先在①添加目录并扫描，然后返回本阶段。"));
@@ -893,7 +897,7 @@ impl PhotoArchiveApp {
     }
 
     fn copy_stage(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.label(crate::i18n::text("Copying writes only to the selected destination and never modifies sources. A new copy fails if the target already exists; it never overwrites. Recovery counts an existing target as complete only after verification.", "复制只写入所选目标目录，不修改来源；新复制遇到已有目标会失败且不覆盖，恢复任务只会把重新校验一致的目标认作已完成。"));
+        ui.label(crate::i18n::text("Originals stay in place. New copies require an unused name. Recovery verifies existing copies before counting them as complete.", "原件保留在原处。新建副本遇到同名文件会报告冲突。恢复任务时，已有副本通过校验后才算完成。"));
         if self.last_scan.is_none() {
             if let Some(items) = self.pending_copy_resume.as_ref() {
                 ui.add_space(8.0);
@@ -1087,7 +1091,7 @@ impl PhotoArchiveApp {
     }
 
     fn verification_stage(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.label(crate::i18n::text("Reread each source and target file and compare file size and SHA-256. A source hash calculated during copying does not replace rereading the target.", "重新读取源文件和目标文件，逐项比较文件大小与 SHA-256。复制时生成的源哈希不会代替目标复读。"));
+        ui.label(crate::i18n::text("Compare the size and SHA-256 of each original and its copy by reading both files again.", "重新读取原件和副本，逐项比较文件大小和 SHA-256。"));
         if self.verify_needs_recheck {
             ui.colored_label(
                 eframe::egui::Color32::from_rgb(140, 85, 0),
@@ -1546,7 +1550,7 @@ impl PhotoArchiveApp {
     }
 
     fn duplicates_stage(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.label(crate::i18n::text("Rescan the selected folder and read trusted capture times. Matching SHA-256 means identical bytes. Nearby times and pHash produce candidates for manual review only; files are never deleted automatically.", "重新扫描所选目录并读取可信拍摄时间。SHA-256 相同表示字节完全相同；时间接近与 pHash 只产生人工审核候选，不会自动删除文件。"));
+        ui.label(crate::i18n::text("Matching SHA-256 identifies identical files. Review other candidates by time and appearance. Exclusions keep the originals on disk.", "哈希相同的文件归为完全重复组。请根据拍摄时间和画面复核其他候选。排除项仍保留在磁盘上。"));
         ui.horizontal(|ui| {
             if let Some(path) = folder_input(
                 ui,
@@ -1640,7 +1644,7 @@ impl PhotoArchiveApp {
             )
             .into();
         }
-        ui.weak(crate::i18n::text("Capture times without a time zone are excluded from cross-file comparison. Videos are included in SHA-256 and time matching, but do not get a still-photo pHash. Offline preview and pHash support JPEG, PNG, HEIC, and HEIF; RAW or unsupported formats show the reason.", "时区未知的拍摄时间不会参与跨文件比较。视频仍参与 SHA-256 和时间候选，但不计算静态照片 pHash。离线预览和 pHash 支持 JPEG、PNG、HEIC、HEIF；RAW 或解码失败的格式会显示原因。"));
+        ui.weak(crate::i18n::text("Time comparison requires a time zone. Videos use hashes and timestamps. JPEG, PNG, HEIC and HEIF also support visual comparison and preview.", "时间比较需要时区信息。视频按哈希和时间匹配。JPEG、PNG、HEIC 和 HEIF 还可进行画面比较和预览。"));
         if !self.status.is_empty() {
             ui.label(i18n::localize_dynamic(self.language, &self.status));
         }
@@ -1855,7 +1859,7 @@ impl PhotoArchiveApp {
     }
 
     fn backup_stage(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.label(crate::i18n::text("Map each locally organized folder to one or more separate backup destinations. Each destination is the final folder itself. After copying, the app rereads the source and every destination file and compares SHA-256 individually. This stage can be used on its own.", "每行将一个本地整理文件夹映射到一个或多个独立备份目标。目标是最终文件夹本身；复制后会重新读取源与每个目标文件并逐项比较 SHA-256。此阶段可单独使用。"));
+        ui.label(crate::i18n::text("Choose one or more destinations per source. Files go directly into each destination. After copying, every copy is verified against its source.", "每个来源可选多个备份目录。文件直接写入所选目录，复制完成后逐一与原件核对。"));
         if self.backup_needs_recheck {
             ui.colored_label(
                 eframe::egui::Color32::from_rgb(140, 85, 0),
@@ -2242,7 +2246,7 @@ impl PhotoArchiveApp {
 
     fn archive_stage(&mut self, ui: &mut eframe::egui::Ui) {
         let mut archive_inputs_changed = false;
-        ui.label(crate::i18n::text("Choose one folder on this device to create an encrypted 7z Store archive with a same-named top-level folder. After creation, the app checks the archive manifest and streams SHA-256 again for every file.", "选择一个本地文件夹，生成内部含同名顶层目录的加密 7z Store 归档；完成后逐项核对归档清单并流式重算 SHA-256。"));
+        ui.label(crate::i18n::text("Create an encrypted 7z archive of a folder, then check the file list and each file’s SHA-256.", "将整个文件夹打包为加密 7z 归档，完成后核对清单和每个文件的 SHA-256。"));
         ui.colored_label(
             eframe::egui::Color32::from_rgb(40, 105, 40),
             crate::i18n::text("If the size limit is exceeded, the archive is split into .7z.001/.002… volumes. Together they form one logical archive; keep all volumes in the same folder and make sure none are missing.", "超过单卷大小时会输出 .7z.001/.002… 卷集；它们是一份逻辑归档，请保持所有卷同目录并确保卷齐全。"),
@@ -2347,7 +2351,7 @@ impl PhotoArchiveApp {
             self.show_handoff = false;
             self.invalidate_pending_archive();
         }
-        ui.weak(crate::i18n::text("2000 MB = 2,000,000,000 bytes. The password is used only for this archive task; it is not written to the filename, process arguments, or report. The archive uses Store (no compression), AES-256, and encrypted filenames.", "2000 MB = 2,000,000,000 字节。密码只用于当前归档任务；不会写入文件名、进程参数或报告。归档采用 Store（不压缩）、AES-256 和加密文件名。"));
+        ui.weak(crate::i18n::text("2000 MB = 2,000,000,000 bytes. AES-256 protects contents and names. Files are stored without compression. The password is used for this task only.", "2000 MB 等于 20 亿字节。文件按原大小存储，内容和文件名均用 AES-256 加密。密码仅用于本次任务。"));
         ui.weak(crate::i18n::text("Isolated restore verification writes the archive to a restricted temporary folder, rereads every file, and checks SHA-256. The temporary files are cleaned up afterward. Allow extra temporary space at least equal to the restored data.", "隔离还原校验会将归档内容写入权限受限的临时目录，再重读每个文件并核对 SHA-256；完成后清理，额外临时空间至少需要容纳一份还原内容。"));
         if !self.excluded_final_paths.is_empty() {
             ui.weak(crate::tr_format!(
@@ -2472,7 +2476,7 @@ impl PhotoArchiveApp {
             }
         });
         if self.pending_archive_resume.is_some() {
-            ui.weak(crate::i18n::text("An unfinished archive was found. Recovery rescans the source and creates and verifies it from the beginning. The password was not saved; enter it again. Temporary files left by the interruption are not removed automatically. If the destination archive already exists, it will not be overwritten; choose another name or handle the leftover files first.", "检测到未完成归档。恢复会重新扫描并从头创建、验证；密码未保存，请重新输入。中断留下的临时文件不会自动删除；若目标归档已存在，程序不会覆盖，请更换名称或先处理残留文件。"));
+            ui.weak(crate::i18n::text("Enter the password again to rebuild and verify the archive. Check for leftover temporary files. Choose a new name if the destination already exists.", "请输入密码以重新创建和校验归档。请检查上次中断留下的临时文件。若目标已存在，请换用新名称。"));
         }
         if !self.archive_password.is_empty()
             && !self.archive_confirmation.is_empty()
@@ -3565,7 +3569,7 @@ impl PhotoArchiveApp {
                             passed,
                             failed
                         );
-                        self.show_handoff = !self.apply_pending_stage();
+                        self.show_handoff = !self.apply_pending_stage() && self.stage == 2;
                     }
                     break;
                 }
@@ -3626,7 +3630,7 @@ impl PhotoArchiveApp {
                             matching,
                             failed
                         );
-                        self.show_handoff = !self.apply_pending_stage();
+                        self.show_handoff = !self.apply_pending_stage() && self.stage == 3;
                     }
                     break;
                 }
@@ -3732,7 +3736,7 @@ impl PhotoArchiveApp {
                             read_errors,
                             error.as_deref().unwrap_or("")
                         );
-                        self.show_handoff = !self.apply_pending_stage();
+                        self.show_handoff = !self.apply_pending_stage() && self.stage == 4;
                     }
                     break;
                 }
@@ -3777,7 +3781,7 @@ impl PhotoArchiveApp {
                             "Review the candidates above. Saving keeps the paths and hashes of included files for backup and archiving.",
                             "请先复核上方候选。保存后，备份和归档会按清单核对保留文件的路径和哈希。"
                         ).into();
-                        self.show_handoff = !self.apply_pending_stage();
+                        self.show_handoff = !self.apply_pending_stage() && self.stage == 5;
                     }
                     break;
                 }
@@ -3854,7 +3858,7 @@ impl PhotoArchiveApp {
                             "已重新扫描所选本地目录和目标，并重新读取 {} 项源/目标 SHA-256。PASS {verified} 项、FAIL {verify_failed} 项。{warning}",
                             self.backup_verification.len()
                         );
-                        self.show_handoff = !self.apply_pending_stage();
+                        self.show_handoff = !self.apply_pending_stage() && self.stage == 6;
                     } else {
                         self.status = crate::tr_format!(
                             "Backup completed: {copied} copied, {copy_failed} failed; independent read-back verification {verified} PASS, {verify_failed} FAIL. {warning}",
@@ -3866,7 +3870,7 @@ impl PhotoArchiveApp {
                             "Each selected backup destination received a copy and a file-by-file SHA-256 read-back check: {copied} copied, {copy_failed} failed; verification {verified} PASS, {verify_failed} FAIL. Unfinished mappings are saved in a private local checkpoint; rescan the sources and verify existing destinations next time. {warning}",
                             "各所选备份目标分别执行了复制和逐文件 SHA-256 读回验证：复制成功 {copied} 项、失败 {copy_failed} 项；校验 PASS {verified} 项、FAIL {verify_failed} 项。未完成映射会保存在本机私有检查点；下次可重新扫描源并校验已有目标。{warning}"
                         );
-                        self.show_handoff = !self.apply_pending_stage();
+                        self.show_handoff = !self.apply_pending_stage() && self.stage == 6;
                     }
                     break;
                 }
@@ -3946,7 +3950,7 @@ impl PhotoArchiveApp {
                                 result.cleanup_warning.as_deref().unwrap_or(""),
                                 recovery_warning
                             );
-                            self.show_handoff = !self.apply_pending_stage();
+                            self.show_handoff = !self.apply_pending_stage() && self.stage == 7;
                         }
                         Err(error) => {
                             self.status = if cancelled {
@@ -4149,7 +4153,13 @@ impl PhotoArchiveApp {
                     }
                     ui.add_enabled_ui(!self.pending_pause_switch, |ui| {
                         if ui
-                            .button(crate::i18n::text("Next Stage →", "下一阶段 →"))
+                            .add_enabled(
+                                self.stage < 7,
+                                eframe::egui::Button::new(crate::i18n::text(
+                                    "Next Stage →",
+                                    "下一阶段 →",
+                                )),
+                            )
                             .clicked()
                         {
                             self.request_stage((self.stage + 1).min(8 - 1));
@@ -4695,7 +4705,7 @@ impl PhotoArchiveApp {
                     self.handoff_title =
                         crate::i18n::text("Source scan completed", "来源扫描已完成").into();
                     self.handoff_description = crate::i18n::text("The next stage can receive source paths, a file manifest, sizes, modification times, and extensions. Data is passed in memory for this run only.", "下一阶段可接收来源路径、文件清单、大小、修改时间和扩展名。数据只在本次运行内存中传递。").into();
-                    self.show_handoff = !self.apply_pending_stage();
+                    self.show_handoff = !self.apply_pending_stage() && self.stage == 0;
                     break;
                 }
                 Ok(ScanMessage::Cancelled(progress)) => {
@@ -4736,7 +4746,13 @@ impl PhotoArchiveApp {
             self.language,
             &self.handoff_description,
         ));
-        let label = if self.stage == 5 {
+        let save_review = self.stage == 5
+            && !self.review_checkpoint_saved
+            && self
+                .duplicate_report
+                .as_ref()
+                .is_some_and(|r| !r.file_sha256.is_empty());
+        let label = if save_review {
             i18n::text("Save review and open Backup", "保存审核清单并进入备份").to_owned()
         } else if last_stage {
             i18n::text("Return to source selection", "返回来源选择").to_owned()
@@ -4746,8 +4762,9 @@ impl PhotoArchiveApp {
         let mut reset = false;
         ui.horizontal_wrapped(|ui| {
             if ui.button(eframe::egui::RichText::new(label).strong()).clicked() {
-                if self.stage == 5 {
+                if save_review {
                     self.refresh_carried_review();
+                    if !self.review_checkpoint_saved { return; }
                 }
                 self.request_stage(next);
             }
@@ -4771,15 +4788,8 @@ impl PhotoArchiveApp {
             self.direct_verify_source = None;
             self.direct_verify_target = None;
             self.metadata_directory = None;
-            self.metadata_results.clear();
-            self.metadata_previous_results.clear();
-            self.resolved_metadata_fields.clear();
-            self.accepted_metadata_warnings.clear();
-            self.duplicate_report = None;
-            self.clear_saved_review();
+            self.invalidate_file_results();
             self.backup_mappings.clear();
-            self.backup_copies.clear();
-            self.backup_verification.clear();
             self.backup_needs_recheck = false;
             if last_stage {
                 self.archive_source = None;

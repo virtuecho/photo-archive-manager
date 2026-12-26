@@ -12,7 +12,7 @@ Photo Archive Manager is an offline desktop app for organizing, checking, backin
 2. Organize files, check metadata or duplicates, and create verified backups.
 3. Create an encrypted archive when you are ready to store a long-term copy.
 
-The app works with files on your computer. It does not upload photos. It checks copied and archived content before reporting success, and it does not overwrite an existing destination file. Archive passwords are not saved in recovery records.
+Photos stay on your device. The app verifies copies and archives and preserves existing destination files. Enter the password again when resuming an archive.
 
 On first launch, the interface defaults to English. Choose **English** or **中文** in the app header to switch languages immediately; the choice is remembered for the next launch.
 
