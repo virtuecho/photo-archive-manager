@@ -16,6 +16,12 @@ The app works with files on your computer. It does not upload photos. It checks 
 
 On first launch, the interface defaults to English. Choose **English** or **中文** in the app header to switch languages immediately; the choice is remembered for the next launch.
 
+## Install from a release
+
+Choose the ZIP for your computer. On a Mac, check **About This Mac** for an Apple chip (arm64) or Intel processor (x86_64). Extract the ZIP and drag **Photo Archive Manager.app** to Applications. On Windows x86_64, extract the whole folder and open `photo-archive-manager.exe`.
+
+The macOS preview is ad-hoc signed and has no Apple notarization. If macOS cannot verify the developer, review [Apple’s instructions](https://support.apple.com/en-us/102445). If it reports damage, stop and compare the ZIP with the published `SHA256SUMS.txt`. Download a fresh copy if the digest differs. Report a persistent warning with the filename and macOS version.
+
 ## Get a build
 
 On an Apple Silicon Mac, run `./scripts/build-releases.sh`. It builds the available platform targets and writes versioned ZIP files to `target/Releases/`. macOS ZIPs contain a `.app` bundle. Platform and CPU architecture are part of every ZIP filename.

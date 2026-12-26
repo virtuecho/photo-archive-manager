@@ -16,6 +16,12 @@ Photo Archive Manager 是一款离线桌面应用，可整理、检查、备份�
 
 首次启动时，界面默认使用英语。在程序顶部选择 **English** 或 **中文** 即可立即切换；语言选择会保存，并在下次启动时继续使用。
 
+## 安装发布包
+
+请按电脑型号选择 ZIP。在 Mac 的“关于本机”中查看芯片，Apple 芯片选 arm64，Intel 处理器选 x86_64。解压后把 **Photo Archive Manager.app** 拖到“应用程序”。Windows x86_64 用户请完整解压文件夹，再打开 `photo-archive-manager.exe`。
+
+macOS 预览版已临时签名，尚未通过 Apple 公证。如果提示无法验证开发者，请阅读 [Apple 的说明](https://support.apple.com/zh-cn/102445)。如果提示“已损坏”，请先停止打开，对照发布页的 `SHA256SUMS.txt` 核对 ZIP 的摘要。若不一致，请重新下载。若仍有提示，请反馈文件名和 macOS 版本。
+
 ## 获取构建产物
 
 在 Apple Silicon Mac 上运行 `./scripts/build-releases.sh`，即可构建可用的平台目标，并将带版本号的 ZIP 写入 `target/Releases/`。macOS ZIP 内含 `.app` 应用包。每个 ZIP 文件名都会标明平台和 CPU 架构。
