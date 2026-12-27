@@ -21,6 +21,7 @@ The app has eight directly accessible stages: scan folders; set extension-based 
 - An unfinished switch request stays on the results page if the task finishes first. While a task is paused, other stages are read-only. Backup and archive jobs keep their recovery records until the worker finishes.
 - Source Selection accepts multiple files or folders from either picker. Routing counts are calculated once per scan. A long destination path is shortened on screen and shown in full on hover.
 - Backup shows copy failures even if no files reached verification. A recheck lists only the current verification results. Unfinished backups are marked for attention.
+- Encrypted Archive groups folder choices, volume settings and password fields. Keep all volumes together. Optional restore verification shows its disk space requirement when selected. Leaving this stage clears both password fields.
 
 ## Build and package outputs
 

@@ -2164,17 +2164,15 @@ impl PhotoArchiveApp {
     }
 
     fn archive_stage(&mut self, ui: &mut eframe::egui::Ui) {
+        use eframe::egui::{Button, Checkbox, Slider, TextEdit};
+        use i18n::text;
         let mut archive_inputs_changed = false;
-        ui.label(crate::i18n::text("Create an encrypted 7z archive of a folder, then check the file list and each file’s SHA-256.", "将整个文件夹打包为加密 7z 归档，完成后核对清单和每个文件的 SHA-256。"));
-        ui.colored_label(
-            eframe::egui::Color32::from_rgb(40, 105, 40),
-            crate::i18n::text("If the size limit is exceeded, the archive is split into .7z.001/.002… volumes. Together they form one logical archive; keep all volumes in the same folder and make sure none are missing.", "超过单卷大小时会输出 .7z.001/.002… 卷集；它们是一份逻辑归档，请保持所有卷同目录并确保卷齐全。"),
-        );
+        ui.strong(text("Folders and archive name", "文件夹与归档名称"));
         ui.horizontal_wrapped(|ui| {
             if let Some(path) = folder_input(
                 ui,
                 !self.work_running && !self.scanning,
-                i18n::text("Choose Archive Source Folder…", "选择归档来源文件夹…"),
+                text("Source folder…", "选择来源文件夹…"),
                 &mut self.dropped_folder,
                 false,
             ) {
@@ -2196,16 +2194,17 @@ impl PhotoArchiveApp {
                     }
                 }
             }
-            ui.label(self.archive_source.as_deref().map_or_else(
-                || crate::i18n::text("No source selected", "尚未选择来源").to_string(),
-                |path| path.display().to_string(),
-            ));
+            if let Some(path) = &self.archive_source {
+                desktop::path_label(ui, path);
+            } else {
+                ui.weak(text("No source selected", "尚未选择来源"));
+            }
         });
         ui.horizontal_wrapped(|ui| {
             if let Some(path) = folder_input(
                 ui,
                 !self.work_running && !self.scanning,
-                i18n::text("Choose Output Folder…", "选择输出目录…"),
+                text("Output folder…", "选择输出文件夹…"),
                 &mut self.dropped_folder,
                 false,
             ) {
@@ -2224,54 +2223,65 @@ impl PhotoArchiveApp {
                     }
                 }
             }
-            ui.label(self.archive_output_directory.as_deref().map_or_else(
-                || crate::i18n::text("No output folder selected", "尚未选择输出目录").to_string(),
-                |path| path.display().to_string(),
-            ));
+            if let Some(path) = &self.archive_output_directory {
+                desktop::path_label(ui, path);
+            } else {
+                ui.weak(text("No output folder selected", "尚未选择输出目录"));
+            }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label(crate::i18n::text(
-                "Archive name (default date is UTC; editable)",
-                "归档名称（默认日期为 UTC，可修改）",
-            ));
+            ui.label(text("Archive name", "归档名称"));
             if ui
                 .add_enabled(
                     !self.work_running,
-                    eframe::egui::TextEdit::singleline(&mut self.archive_name),
+                    TextEdit::singleline(&mut self.archive_name)
+                        .desired_width(280.0)
+                        .hint_text(text("Name without extension", "输入名称，自动添加扩展名")),
                 )
                 .changed()
             {
                 self.archive_name_custom = true;
                 archive_inputs_changed = true;
             }
-            ui.label(crate::i18n::text(
-                "(.7z added automatically)",
-                "（自动补 .7z）",
-            ));
+            ui.weak(".7z");
         });
+        ui.separator();
+        ui.strong(text("Volumes and verification", "分卷与校验"));
         archive_inputs_changed |= ui
             .add_enabled(
                 !self.work_running,
-                eframe::egui::Slider::new(&mut self.archive_options.volume_mb, 1..=2000).text(
-                    crate::i18n::text("Maximum volume size (decimal MB)", "单卷上限（十进制 MB）"),
-                ),
+                Slider::new(&mut self.archive_options.volume_mb, 1..=2000)
+                    .suffix(" MB")
+                    .text(text("Maximum size per volume", "单卷上限")),
             )
             .changed();
+        ui.weak(text(
+            "Larger archives split into .7z.001, .002 and more. Keep all volumes together in one folder.",
+            "超过上限后会自动分卷。请将 .7z.001、.002 等所有分卷保存在同一文件夹。"
+        ));
         archive_inputs_changed |= ui
             .add_enabled(
                 !self.work_running,
-                eframe::egui::Checkbox::new(
+                Checkbox::new(
                     &mut self.archive_options.strict_restore,
-                    crate::i18n::text("Run Isolated Restore Verification", "执行隔离目录还原校验"),
+                    text(
+                        "Also verify by restoring to a temporary folder",
+                        "额外还原到临时文件夹进行校验",
+                    ),
                 ),
             )
             .changed();
+        if self.archive_options.strict_restore {
+            ui.weak(text("Allow enough free space for a full restored copy. The temporary files are removed after verification.", "请预留至少一份完整副本所需的空间。校验后会清理临时文件。"));
+        }
+        ui.collapsing(text("Archive details", "归档说明"), |ui| {
+            ui.label(text("The app stores files without compression and encrypts contents and names with AES-256. It checks the file list and each file’s SHA-256. An optional restore repeats the check in a private temporary folder.", "文件按原大小存储，内容和文件名均使用 AES-256 加密。归档后核对文件清单和每个文件的 SHA-256。若启用额外还原，会在私有临时目录中再次核对。"));
+            ui.weak(text("The default name uses the UTC date. 1 MB = 1,000,000 bytes.", "默认名称使用 UTC 日期。1 MB 等于 1,000,000 字节。"));
+        });
         if archive_inputs_changed {
             self.show_handoff = false;
             self.invalidate_pending_archive();
         }
-        ui.weak(crate::i18n::text("2000 MB = 2,000,000,000 bytes. AES-256 protects contents and names. Files are stored without compression. The password is used for this task only.", "2000 MB 等于 20 亿字节。文件按原大小存储，内容和文件名均用 AES-256 加密。密码仅用于本次任务。"));
-        ui.weak(crate::i18n::text("Isolated restore verification writes the archive to a restricted temporary folder, rereads every file, and checks SHA-256. The temporary files are cleaned up afterward. Allow extra temporary space at least equal to the restored data.", "隔离还原校验会将归档内容写入权限受限的临时目录，再重读每个文件并核对 SHA-256；完成后清理，额外临时空间至少需要容纳一份还原内容。"));
         if !self.excluded_final_paths.is_empty() {
             ui.weak(crate::tr_format!(
                 "Carries {} exclusions from stage ⑥. If the archive scan finds the same absolute path, it will be excluded from the input manifest.", "携带了 {} 个阶段⑥排除标记；归档扫描遇到同一绝对路径时会从输入清单排除。",
@@ -2311,38 +2321,50 @@ impl PhotoArchiveApp {
                 self.status = crate::i18n::text("Cleared the stage ⑥ review manifest on this device. The archive will build its input manifest by rescanning the selected folder.", "已清除本机阶段⑥审核清单；归档将按所选目录重新建立输入清单。").into();
             }
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.label(crate::i18n::text("Password", "密码"));
-            ui.add_enabled(
-                !self.work_running,
-                eframe::egui::TextEdit::singleline(&mut self.archive_password)
-                    .password(!self.archive_show_password)
-                    .desired_width(240.0),
-            );
-            ui.label(crate::i18n::text("Confirm Password", "确认密码"));
-            ui.add_enabled(
-                !self.work_running,
-                eframe::egui::TextEdit::singleline(&mut self.archive_confirmation)
-                    .password(!self.archive_show_password)
-                    .desired_width(240.0),
-            );
-            ui.add_enabled(
-                !self.work_running,
-                eframe::egui::Checkbox::new(
+        ui.separator();
+        ui.add_enabled_ui(!self.work_running, |ui| {
+            ui.columns(2, |columns| {
+                for (column, (label, password)) in columns.iter_mut().zip([
+                    (text("Password", "密码"), &mut self.archive_password),
+                    (
+                        text("Confirm password", "确认密码"),
+                        &mut self.archive_confirmation,
+                    ),
+                ]) {
+                    column.strong(label);
+                    column.add(
+                        TextEdit::singleline(password)
+                            .password(!self.archive_show_password)
+                            .desired_width(f32::INFINITY),
+                    );
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(
                     &mut self.archive_show_password,
-                    crate::i18n::text("Show", "显示"),
-                ),
-            );
-            if ui
-                .add_enabled(
-                    !self.work_running,
-                    eframe::egui::Button::new(crate::i18n::text("Clear Password", "清空密码")),
-                )
-                .clicked()
-            {
-                self.clear_archive_password();
-            }
+                    text("Show passwords", "显示密码"),
+                );
+                if ui
+                    .add(Button::new(text("Clear both", "清空密码")))
+                    .clicked()
+                {
+                    self.clear_archive_password();
+                }
+                ui.weak(text(
+                    "Keep a copy of the password. The app clears it when you leave this stage.",
+                    "请妥善保存密码，离开本页后输入框会清空。",
+                ));
+            });
         });
+        if !self.archive_password.is_empty()
+            && !self.archive_confirmation.is_empty()
+            && self.archive_password != self.archive_confirmation
+        {
+            ui.colored_label(
+                eframe::egui::Color32::DARK_RED,
+                crate::i18n::text("The passwords do not match.", "两次输入的密码不一致。"),
+            );
+        }
         let ready = self.archive_source.is_some()
             && self.archive_output_directory.is_some()
             && !self.archive_name.trim().is_empty()
@@ -2391,15 +2413,6 @@ impl PhotoArchiveApp {
         });
         if recovering {
             ui.weak(crate::i18n::text("Enter the password again to rebuild and verify the archive. Check for leftover temporary files. Choose a new name if the destination already exists.", "请输入密码以重新创建和校验归档。请检查上次中断留下的临时文件。若目标已存在，请换用新名称。"));
-        }
-        if !self.archive_password.is_empty()
-            && !self.archive_confirmation.is_empty()
-            && self.archive_password != self.archive_confirmation
-        {
-            ui.colored_label(
-                eframe::egui::Color32::DARK_RED,
-                crate::i18n::text("The passwords do not match.", "两次输入的密码不一致。"),
-            );
         }
     }
 
