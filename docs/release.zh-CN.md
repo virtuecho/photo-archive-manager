@@ -27,9 +27,9 @@
 所有分发 ZIP 和 SHA-256 清单都会写入同一个目录：`target/Releases/`。ZIP 文件名包含应用版本、平台和架构：
 
 ```text
-PhotoArchiveManager-0.1.2-macOS-AppleSilicon-arm64.zip
-PhotoArchiveManager-0.1.2-macOS-Intel-x86_64.zip
-PhotoArchiveManager-0.1.2-Windows-x86_64.zip
+PhotoArchiveManager-0.1.3-macOS-AppleSilicon-arm64.zip
+PhotoArchiveManager-0.1.3-macOS-Intel-x86_64.zip
+PhotoArchiveManager-0.1.3-Windows-x86_64.zip
 SHA256SUMS.txt
 ```
 
