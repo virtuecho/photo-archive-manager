@@ -66,3 +66,13 @@ The macOS ExifTool payloads are checked against pinned SHA-256 values. Build fla
 - The archive writer first creates a complete temporary 7z stream and then splits it into volumes. Temporary disk use can approach twice the final archive size; isolated restore verification needs additional space for a restored copy.
 
 See the [clean-machine checklist](acceptance-checklist.md) before calling a package ready to distribute.
+
+## Distributing a notarized macOS build
+
+The current scripts sign ad hoc. A local launch and a successful `codesign --verify --strict` check alone cannot establish Gatekeeper acceptance after download. For launch warnings, see the [Mac download instructions](../README.md).
+
+1. Obtain a **Developer ID Application** certificate through the Apple Developer Program. Install it with its private key in the build Mac’s keychain and confirm it appears in `security find-identity -v -p codesigning`. Follow [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow) to save credentials with `xcrun notarytool store-credentials`. Keep credentials out of the repository.
+2. After building, copy both macOS platform folders into a separate distribution directory. Update bundled signing notices before signing. Sign each final .app with `codesign` using that identity and `--force --options runtime --timestamp`. Verify with `codesign --verify --strict --verbose=2`. Check the bundled ExifTool runtime’s signature and test photo and video metadata extraction with hardened runtime enabled.
+3. Use `ditto -c -k --keepParent` to create a submission ZIP for each signed .app. Run `xcrun notarytool submit <ZIP> --keychain-profile <profile> --wait`. Proceed only after `Accepted`. On rejection, inspect the submission with `xcrun notarytool log`, fix the issue and resubmit.
+4. Run `xcrun stapler staple` and `xcrun stapler validate` on each original signed .app. Recreate the distribution ZIP from its platform folder including the app and documentation. Avoid rerunning `scripts/package-releases.py` at this point because it rebuilds the bundle with an ad-hoc signature.
+5. Extract each final ZIP and run `spctl --assess --type execute -vv` on the .app. On a clean Mac, download through a browser, launch from Finder and test metadata extraction. In a directory containing only the new release archives, run `shasum -a 256 *.zip > SHA256SUMS.txt`. Preserve the checksums for previous versions.

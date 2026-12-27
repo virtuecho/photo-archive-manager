@@ -66,3 +66,13 @@ macOS ExifTool payload 会按固定 SHA-256 校验。编译参数会重映射仓
 - 归档 writer 会先创建完整的临时 7z 流，再切分成多个卷。临时磁盘用量可能接近最终归档的两倍；隔离还原校验还需要容纳一份还原内容的额外空间。
 
 在宣称产物可以分发前，请按[干净设备验收清单](acceptance-checklist.zh-CN.md)逐项检查。
+
+## macOS 正式分发
+
+当前脚本只做临时签名。本机能启动、`codesign --verify --strict` 通过，都不能证明下载后能通过 Gatekeeper。下载用户请先看 [Mac 打开提示处理方法](../README.zh-CN.md)。
+
+1. 通过 Apple Developer Program 获取 **Developer ID Application** 证书，在构建机钥匙串中安装证书及对应私钥。用 `security find-identity -v -p codesigning` 确认可用。按 [Apple 公证指南](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow) 用 `xcrun notarytool store-credentials` 将公证凭据保存到钥匙串。请勿将凭据提交到仓库。
+2. 运行构建脚本后，在独立发布目录中复制两个 macOS 平台文件夹。分别对每个最终的 .app 用 `codesign` 指定上述身份、`--force --options runtime --timestamp`，再用 `codesign --verify --strict --verbose=2` 验证。检查内置 ExifTool 运行时的签名和执行情况，确保启用强化运行时后仍能读取照片与视频。
+3. 用 `ditto -c -k --keepParent` 为每个已签名的 .app 制作提交用 ZIP。用 `xcrun notarytool submit <ZIP> --keychain-profile <配置名称> --wait` 提交。仅在状态为 `Accepted` 后继续。若被拒绝，用 `xcrun notarytool log` 查看原因并修复后重新提交。
+4. 对原已签名的 .app 运行 `xcrun stapler staple` 和 `xcrun stapler validate`，再将含该应用和文档的平台文件夹重新压成发布 ZIP。不要再次运行 `scripts/package-releases.py`，它会重建应用并改用临时签名。发布说明中的签名状态应与实际产物一致，需在签名前更新包内说明。
+5. 解压最终 ZIP，对 .app 执行 `spctl --assess --type execute -vv`。另在干净的 Mac 上用浏览器下载并通过 Finder 启动，测试元数据检查。最后在仅含本次发布包的目录中运行 `shasum -a 256 *.zip > SHA256SUMS.txt`。保留旧版本原始摘要。
