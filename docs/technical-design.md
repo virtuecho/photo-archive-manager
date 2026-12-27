@@ -6,7 +6,7 @@ This page describes the data flow and file-safety boundaries. See [implementatio
 
 ## Workflow and data flow
 
-The bottom navigation lets users open a stage directly. Dashed arrows show optional transfer of a review manifest; stages do not have to run in sequence.
+The sidebar or compact Stages menu opens any stage directly. Dashed arrows show optional transfer of a review manifest. Each stage can run independently.
 
 ```mermaid
 flowchart LR

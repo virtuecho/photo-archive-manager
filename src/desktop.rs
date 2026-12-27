@@ -195,24 +195,30 @@ impl PhotoArchiveApp {
             .show(ui, |ui| {
                 self.drop_inputs(ui);
                 egui::ScrollArea::vertical()
-                    .id_salt(("stage-content", self.stage))
+                    .id_salt((
+                        "stage-content",
+                        self.stage,
+                        self.result_generation[self.stage],
+                    ))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.add_enabled_ui(
-                            self.active_stage().is_none_or(|task| task == self.stage),
-                            |ui| match self.stage {
-                                0 => self.source_selection(ui),
-                                1 => self.routing_stage(ui),
-                                2 => self.copy_stage(ui),
-                                3 => self.verification_stage(ui),
-                                4 => self.metadata_stage(ui),
-                                5 => self.duplicates_stage(ui),
-                                6 => self.backup_stage(ui),
-                                7 => self.archive_stage(ui),
-                                _ => unreachable!(),
-                            },
-                        );
+                        ui.push_id((self.stage, self.result_generation[self.stage]), |ui| {
+                            ui.add_enabled_ui(
+                                self.active_stage().is_none_or(|task| task == self.stage),
+                                |ui| match self.stage {
+                                    0 => self.source_selection(ui),
+                                    1 => self.routing_stage(ui),
+                                    2 => self.copy_stage(ui),
+                                    3 => self.verification_stage(ui),
+                                    4 => self.metadata_stage(ui),
+                                    5 => self.duplicates_stage(ui),
+                                    6 => self.backup_stage(ui),
+                                    7 => self.archive_stage(ui),
+                                    _ => unreachable!(),
+                                },
+                            );
+                        });
                         if self.show_handoff {
                             self.completion_actions(ui);
                         }

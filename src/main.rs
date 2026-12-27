@@ -35,8 +35,11 @@ fn result_page<'a, T>(ui: &mut eframe::egui::Ui, key: &str, items: &'a [T]) -> &
         return items;
     }
     let pages = items.len().div_ceil(SIZE);
-    let id = ui.make_persistent_id((key, items.len()));
-    let mut page = ui.data(|data| data.get_temp::<usize>(id)).unwrap_or(1);
+    let id = ui.make_persistent_id(key);
+    let mut page = ui
+        .data(|data| data.get_temp::<usize>(id))
+        .unwrap_or(1)
+        .clamp(1, pages);
     ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(
@@ -149,6 +152,15 @@ enum WorkKind {
     Duplicates,
     Backup,
     Archive,
+}
+
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Hash)]
+enum MetadataFilter {
+    #[default]
+    All,
+    Pending,
+    Accepted,
+    Errors,
 }
 
 enum MetadataInput {
@@ -319,6 +331,9 @@ struct PhotoArchiveApp {
     verify_needs_recheck: bool,
     direct_verify_source: Option<PathBuf>,
     direct_verify_target: Option<PathBuf>,
+    result_generation: [u64; 8],
+    metadata_filter: MetadataFilter,
+    metadata_query: String,
     metadata_directory: Option<PathBuf>,
     metadata_results: Vec<MetadataRecord>,
     metadata_previous_results: Vec<MetadataRecord>,
@@ -401,6 +416,16 @@ impl eframe::App for PhotoArchiveApp {
 }
 
 impl PhotoArchiveApp {
+    fn begin_work(&mut self, kind: WorkKind, total: usize) {
+        self.work_completed = 0;
+        self.work_total = total;
+        self.work_bytes = 0;
+        self.work_kind = Some(kind);
+        self.show_handoff = false;
+        self.work_running = true;
+        self.result_generation[self.stage] += 1;
+    }
+
     fn active_stage(&self) -> Option<usize> {
         if self.scanning {
             return Some(0);
@@ -1124,11 +1149,7 @@ impl PhotoArchiveApp {
     }
 
     fn metadata_stage(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.label(crate::i18n::text(
-            "ExifTool reads embedded capture times and GPS tags in read-only mode.",
-            "内置 ExifTool 以只读方式检查照片。拍摄时间取自文件内的元数据。",
-        ));
-        ui.weak(metadata::embedded_tool_version());
+        use eframe::egui;
         if !metadata::embedded_tool_available() {
             ui.colored_label(
                 eframe::egui::Color32::DARK_RED,
@@ -1143,22 +1164,23 @@ impl PhotoArchiveApp {
             .filter(|item| item.result.is_ok())
             .count();
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    !self.work_running && copied_files > 0,
-                    eframe::egui::Button::new(crate::tr_format!(
-                        "Check Files Copied This Session ({copied_files})",
-                        "检查本次已复制文件（{copied_files}）"
-                    )),
-                )
-                .clicked()
+            if copied_files > 0
+                && ui
+                    .add_enabled(
+                        !self.work_running,
+                        eframe::egui::Button::new(crate::tr_format!(
+                            "Check copies ({copied_files})",
+                            "检查本次已复制文件（{copied_files}）"
+                        )),
+                    )
+                    .clicked()
             {
                 self.start_metadata_for_copies();
             }
             if let Some(path) = folder_input(
                 ui,
                 !self.work_running && !self.scanning,
-                i18n::text("Choose Current Organized Folder…", "选择当前整理目录…"),
+                i18n::text("Choose folder…", "选择文件夹…"),
                 &mut self.dropped_folder,
                 true,
             ) {
@@ -1185,10 +1207,7 @@ impl PhotoArchiveApp {
             if ui
                 .add_enabled(
                     !self.work_running && self.metadata_directory.is_some(),
-                    desktop::primary(crate::i18n::text(
-                        "Scan Folder and Check / Recheck",
-                        "扫描目录并检查 / 重新检查",
-                    )),
+                    desktop::primary(crate::i18n::text("Check metadata", "检查元数据")),
                 )
                 .clicked()
             {
@@ -1196,46 +1215,59 @@ impl PhotoArchiveApp {
             }
         });
         if let Some(path) = &self.metadata_directory {
-            ui.weak(crate::tr_format!(
-                "Selected folder: {}",
-                "所选目录：{}",
-                path.display()
-            ));
+            desktop::path_label(ui, path);
+        } else if self.metadata_results.is_empty() {
+            ui.weak(metadata::embedded_tool_version());
         }
-        ui.add_space(8.0);
-
         if !self.metadata_results.is_empty() {
-            let valid_gps = self
-                .metadata_results
-                .iter()
-                .filter(|item| item.gps_status == MetadataStatus::Valid)
-                .count();
-            let valid_time = self
-                .metadata_results
-                .iter()
-                .filter(|item| item.time_status == MetadataStatus::Valid)
-                .count();
-            let read_errors = self
-                .metadata_results
-                .iter()
-                .filter(|item| {
-                    item.gps_status == MetadataStatus::ReadError
-                        || item.time_status == MetadataStatus::ReadError
-                })
-                .count();
-            let accepted_warnings = accepted_metadata_warning_count(
-                &self.metadata_results,
-                &self.accepted_metadata_warnings,
-            );
-            let warnings = self
-                .metadata_results
-                .iter()
-                .filter(|item| metadata_record_is_warning(item))
-                .count();
+            let mut valid_gps = 0;
+            let mut valid_time = 0;
+            let mut pending = 0;
+            let mut accepted_warnings = 0;
+            let mut read_errors = 0;
+            for item in &self.metadata_results {
+                valid_gps += usize::from(item.gps_status == MetadataStatus::Valid);
+                valid_time += usize::from(item.time_status == MetadataStatus::Valid);
+                match metadata_group(item, &self.accepted_metadata_warnings) {
+                    MetadataFilter::Pending => pending += 1,
+                    MetadataFilter::Accepted => accepted_warnings += 1,
+                    MetadataFilter::Errors => read_errors += 1,
+                    MetadataFilter::All => {}
+                }
+            }
             ui.separator();
-            ui.label(crate::tr_format!(
-                "Checked {} items · GPS valid {valid_gps} · capture time valid {valid_time} · warnings {warnings} ({accepted_warnings} accepted) · read errors {read_errors}", "已检查 {} 项 · GPS 有效 {valid_gps} · 拍摄时间有效 {valid_time} · 警告 {warnings}（已接受 {accepted_warnings}）· 读取错误 {read_errors}",
-                self.metadata_results.len(),
+            ui.horizontal_wrapped(|ui| {
+                use MetadataFilter::*;
+                for (filter, label, count) in [
+                    (All, i18n::text("All", "全部"), self.metadata_results.len()),
+                    (Pending, i18n::text("Needs review", "待处理"), pending),
+                    (
+                        Accepted,
+                        i18n::text("Accepted", "已接受"),
+                        accepted_warnings,
+                    ),
+                    (Errors, i18n::text("Read errors", "读取错误"), read_errors),
+                ] {
+                    ui.selectable_value(
+                        &mut self.metadata_filter,
+                        filter,
+                        format!("{label}  {count}"),
+                    );
+                }
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.metadata_query)
+                        .hint_text(i18n::text("Find a file…", "搜索文件名…"))
+                        .desired_width(148.0),
+                );
+                if !self.metadata_query.is_empty()
+                    && ui.button(i18n::text("Clear", "清除")).clicked()
+                {
+                    self.metadata_query.clear();
+                }
+            });
+            ui.weak(crate::tr_format!(
+                "Valid GPS {valid_gps}  ·  Valid capture time {valid_time}",
+                "GPS 有效 {valid_gps}  ·  拍摄时间有效 {valid_time}"
             ));
             let resolved_field_count = self
                 .resolved_metadata_fields
@@ -1250,147 +1282,221 @@ impl PhotoArchiveApp {
                     ),
                 );
             }
-            eframe::egui::ScrollArea::vertical()
-                .id_salt("metadata-results")
-                .max_height(360.0)
+            let query = self.metadata_query.trim().to_lowercase();
+            let results = self
+                .metadata_results
+                .iter()
+                .filter(|item| {
+                    (self.metadata_filter == MetadataFilter::All
+                        || metadata_group(item, &self.accepted_metadata_warnings)
+                            == self.metadata_filter)
+                        && (query.is_empty()
+                            || item
+                                .path
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .to_lowercase()
+                                .contains(&query))
+                })
+                .collect::<Vec<_>>();
+            if results.is_empty() {
+                ui.weak(i18n::text("No matching files.", "没有符合条件的文件。"));
+                return;
+            }
+            let page = ui
+                .push_id((self.metadata_filter, &query), |ui| {
+                    result_page(ui, "metadata", &results)
+                })
+                .inner;
+            egui::ScrollArea::vertical()
+                .id_salt(("metadata-results", &page[0].path))
+                .max_height((ui.ctx().content_rect().height() * 0.49).max(210.0))
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    for item in result_page(ui, "self.metadata_results", &self.metadata_results) {
-                        ui.group(|ui| {
-                            ui.label(item.path.display().to_string());
-                            let resolved = self.resolved_metadata_fields.get(&item.path);
-                            if metadata_record_is_warning(item) {
-                                let status_pair = (item.gps_status, item.time_status);
-                                let accepted = self.accepted_metadata_warnings.get(&item.path)
-                                    == Some(&status_pair);
-                                if accepted {
-                                    ui.colored_label(
-                                        eframe::egui::Color32::DARK_BLUE,
-                                        crate::i18n::text(
-                                            "ACCEPTED · User accepted the current warning",
-                                            "ACCEPTED · 用户接受当前警告",
-                                        ),
+                    ui.set_width(ui.available_width());
+                    for &item in page {
+                        egui::Frame::group(ui.style())
+                            .inner_margin(12)
+                            .corner_radius(9)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.spacing_mut().item_spacing.y = 4.0;
+                                let resolved = self.resolved_metadata_fields.get(&item.path);
+                                ui.horizontal(|ui| {
+                                    let name =
+                                        item.path.file_name().unwrap_or_default().to_string_lossy();
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(ui.available_width() - 165.0, 27.0),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(name).heading().size(16.0),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(item.path.display().to_string());
+                                        },
                                     );
-                                }
-                                let button = if accepted {
-                                    crate::i18n::text("Undo Acceptance", "撤销接受")
-                                } else {
-                                    crate::i18n::text("Accept Current Warning", "接受当前警告")
-                                };
-                                if ui.button(button).clicked() {
-                                    if accepted {
-                                        self.accepted_metadata_warnings.remove(&item.path);
-                                    } else {
-                                        self.accepted_metadata_warnings
-                                            .insert(item.path.clone(), status_pair);
+                                    let group =
+                                        metadata_group(item, &self.accepted_metadata_warnings);
+                                    if matches!(
+                                        group,
+                                        MetadataFilter::Pending | MetadataFilter::Accepted
+                                    ) {
+                                        let pair = (item.gps_status, item.time_status);
+                                        let accepted = group == MetadataFilter::Accepted;
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                let button = if accepted {
+                                                    i18n::text("Accepted · Undo", "已接受 · 撤销")
+                                                } else {
+                                                    i18n::text("Accept warning", "接受警告")
+                                                };
+                                                if ui.selectable_label(accepted, button).clicked() {
+                                                    if accepted {
+                                                        self.accepted_metadata_warnings
+                                                            .remove(&item.path);
+                                                    } else {
+                                                        self.accepted_metadata_warnings
+                                                            .insert(item.path.clone(), pair);
+                                                    }
+                                                }
+                                            },
+                                        );
                                     }
+                                });
+                                if let Some(parent) = item.path.parent() {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(parent.display().to_string())
+                                                .weak()
+                                                .small(),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(parent.display().to_string());
                                 }
-                            }
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(crate::tr_format!(
-                                    "Type: {}",
-                                    "类型：{}",
-                                    item.file_type
-                                        .as_deref()
-                                        .unwrap_or(crate::i18n::text("Unknown", "未知"))
-                                ));
-                                let gps_status = format!("GPS：{}", item.gps_status.label());
-                                if resolved.is_some_and(|fields| fields.gps) {
-                                    ui.colored_label(
-                                        eframe::egui::Color32::DARK_GREEN,
-                                        format!("{gps_status} · RESOLVED"),
-                                    );
-                                } else {
-                                    ui.label(gps_status);
-                                }
-                                if let (Some(latitude), Some(longitude)) =
-                                    (item.latitude, item.longitude)
-                                {
-                                    ui.label(format!("{latitude:.7}, {longitude:.7}"));
-                                }
-                                if item.gps_zero_zero {
-                                    ui.colored_label(
-                                        eframe::egui::Color32::from_rgb(140, 85, 0),
-                                        crate::i18n::text(
-                                            "Coordinates are 0,0; please review",
-                                            "坐标为 0,0，请人工确认",
-                                        ),
-                                    );
-                                }
-                                if let Some(source) = &item.gps_source {
-                                    ui.weak(source);
-                                }
-                            });
-                            ui.horizontal_wrapped(|ui| {
-                                let capture_time_status = crate::tr_format!(
-                                    "Capture time: {}",
-                                    "拍摄时间：{}",
-                                    item.time_status.label()
-                                );
-                                if resolved.is_some_and(|fields| fields.capture_time) {
-                                    ui.colored_label(
-                                        eframe::egui::Color32::DARK_GREEN,
-                                        format!("{capture_time_status} · RESOLVED"),
-                                    );
-                                } else {
-                                    ui.label(capture_time_status);
-                                }
-                                if let Some(value) = &item.capture_normalized {
-                                    ui.label(value);
-                                    ui.weak(i18n::localize_dynamic(
-                                        self.language,
-                                        item.capture_precision.as_deref().unwrap_or(""),
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(crate::tr_format!(
+                                        "Type: {}",
+                                        "类型：{}",
+                                        item.file_type
+                                            .as_deref()
+                                            .unwrap_or(crate::i18n::text("Unknown", "未知"))
                                     ));
-                                    ui.weak(if item.capture_has_timezone {
-                                        crate::i18n::text("Time zone included", "含时区")
+                                    let gps_status = format!("GPS · {}", item.gps_status.label());
+                                    if resolved.is_some_and(|fields| fields.gps) {
+                                        ui.colored_label(
+                                            eframe::egui::Color32::DARK_GREEN,
+                                            crate::tr_format!(
+                                                "{gps_status} · Resolved",
+                                                "{gps_status} · 已修复"
+                                            ),
+                                        );
                                     } else {
-                                        crate::i18n::text("Time zone unknown", "时区未知")
-                                    });
+                                        ui.colored_label(item.gps_status.color(), gps_status);
+                                    }
+                                    if let (Some(latitude), Some(longitude)) =
+                                        (item.latitude, item.longitude)
+                                    {
+                                        ui.label(format!("{latitude:.7}, {longitude:.7}"));
+                                    }
+                                    if item.gps_zero_zero {
+                                        ui.colored_label(
+                                            eframe::egui::Color32::from_rgb(140, 85, 0),
+                                            crate::i18n::text(
+                                                "Coordinates are 0,0; please review",
+                                                "坐标为 0,0，请人工确认",
+                                            ),
+                                        );
+                                    }
+                                    if let Some(source) = &item.gps_source {
+                                        ui.weak(source);
+                                    }
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    let capture_time_status = crate::tr_format!(
+                                        "Capture time: {}",
+                                        "拍摄时间：{}",
+                                        item.time_status.label()
+                                    );
+                                    if resolved.is_some_and(|fields| fields.capture_time) {
+                                        ui.colored_label(
+                                            eframe::egui::Color32::DARK_GREEN,
+                                            crate::tr_format!(
+                                                "{capture_time_status} · Resolved",
+                                                "{capture_time_status} · 已修复"
+                                            ),
+                                        );
+                                    } else {
+                                        ui.colored_label(
+                                            item.time_status.color(),
+                                            capture_time_status,
+                                        );
+                                    }
+                                    if let Some(value) = &item.capture_normalized {
+                                        ui.label(value);
+                                        ui.weak(i18n::localize_dynamic(
+                                            self.language,
+                                            item.capture_precision.as_deref().unwrap_or(""),
+                                        ));
+                                        ui.weak(if item.capture_has_timezone {
+                                            crate::i18n::text("Time zone included", "含时区")
+                                        } else {
+                                            crate::i18n::text("Time zone unknown", "时区未知")
+                                        });
+                                    }
+                                    if let Some(source) = &item.capture_source {
+                                        ui.weak(source);
+                                    }
+                                    if let Some(confidence) = item.capture_confidence {
+                                        ui.weak(confidence);
+                                    }
+                                    if let Some(raw) = &item.capture_raw {
+                                        ui.weak(crate::tr_format!(
+                                            "Raw value: {raw}",
+                                            "原始值：{raw}"
+                                        ));
+                                    }
+                                });
+                                let camera = [
+                                    item.make.as_deref(),
+                                    item.model.as_deref(),
+                                    item.lens.as_deref(),
+                                ]
+                                .into_iter()
+                                .flatten()
+                                .collect::<Vec<_>>()
+                                .join(" · ");
+                                if !camera.is_empty() {
+                                    ui.weak(camera);
                                 }
-                                if let Some(source) = &item.capture_source {
-                                    ui.weak(source);
+                                let details = [
+                                    item.focal_length.as_ref().map(|value| {
+                                        crate::tr_format!("Focal length {value}", "焦距 {value}")
+                                    }),
+                                    item.exposure_time.as_ref().map(|value| {
+                                        crate::tr_format!("Exposure {value}", "曝光 {value}")
+                                    }),
+                                    item.iso.as_ref().map(|value| format!("ISO {value}")),
+                                    item.altitude.as_ref().map(|value| {
+                                        crate::tr_format!("Altitude {value}", "海拔 {value}")
+                                    }),
+                                ]
+                                .into_iter()
+                                .flatten()
+                                .collect::<Vec<_>>()
+                                .join(" · ");
+                                if !details.is_empty() {
+                                    ui.weak(i18n::localize_dynamic(self.language, &details));
                                 }
-                                if let Some(confidence) = item.capture_confidence {
-                                    ui.weak(confidence);
-                                }
-                                if let Some(raw) = &item.capture_raw {
-                                    ui.weak(crate::tr_format!("Raw value: {raw}", "原始值：{raw}"));
+                                if let Some(error) = &item.error {
+                                    ui.colored_label(eframe::egui::Color32::DARK_RED, error);
                                 }
                             });
-                            let camera = [
-                                item.make.as_deref(),
-                                item.model.as_deref(),
-                                item.lens.as_deref(),
-                            ]
-                            .into_iter()
-                            .flatten()
-                            .collect::<Vec<_>>()
-                            .join(" · ");
-                            if !camera.is_empty() {
-                                ui.weak(camera);
-                            }
-                            let details = [
-                                item.focal_length.as_ref().map(|value| {
-                                    crate::tr_format!("Focal length {value}", "焦距 {value}")
-                                }),
-                                item.exposure_time.as_ref().map(|value| {
-                                    crate::tr_format!("Exposure {value}", "曝光 {value}")
-                                }),
-                                item.iso.as_ref().map(|value| format!("ISO {value}")),
-                                item.altitude.as_ref().map(|value| {
-                                    crate::tr_format!("Altitude {value}", "海拔 {value}")
-                                }),
-                            ]
-                            .into_iter()
-                            .flatten()
-                            .collect::<Vec<_>>()
-                            .join(" · ");
-                            if !details.is_empty() {
-                                ui.weak(i18n::localize_dynamic(self.language, &details));
-                            }
-                            if let Some(error) = &item.error {
-                                ui.colored_label(eframe::egui::Color32::DARK_RED, error);
-                            }
-                        });
                     }
                 });
         }
@@ -2338,12 +2444,7 @@ impl PhotoArchiveApp {
         let mut password = std::mem::take(&mut self.archive_password);
         self.archive_confirmation.zeroize();
         self.archive_show_password = false;
-        self.work_completed = 0;
-        self.work_total = 0;
-        self.work_bytes = 0;
-        self.work_kind = Some(WorkKind::Archive);
-        self.show_handoff = false;
-        self.work_running = true;
+        self.begin_work(WorkKind::Archive, 0);
         self.status = if was_resume {
             crate::i18n::text(
                 "Rescanning the source and rebuilding and verifying the encrypted archive…",
@@ -2422,12 +2523,7 @@ impl PhotoArchiveApp {
             self.backup_copies.clear();
         }
         self.backup_verification.clear();
-        self.work_completed = 0;
-        self.work_total = 0;
-        self.work_bytes = 0;
-        self.work_kind = Some(WorkKind::Backup);
-        self.show_handoff = false;
-        self.work_running = true;
+        self.begin_work(WorkKind::Backup, 0);
         self.status = if verify_only {
             crate::i18n::text(
                 "Rescanning source folders and existing backup destinations…",
@@ -2708,12 +2804,7 @@ impl PhotoArchiveApp {
             return;
         };
         self.invalidate_file_results();
-        self.work_completed = 0;
-        self.work_total = 0;
-        self.work_bytes = 0;
-        self.work_kind = Some(WorkKind::Duplicates);
-        self.show_handoff = false;
-        self.work_running = true;
+        self.begin_work(WorkKind::Duplicates, 0);
         self.status = crate::i18n::text(
             "Rescanning the folder and reading capture metadata…",
             "正在重新扫描目录并读取拍摄元数据…",
@@ -2940,12 +3031,9 @@ impl PhotoArchiveApp {
         }
         self.metadata_previous_results = std::mem::take(&mut self.metadata_results);
         self.invalidate_file_results_for_rescan();
-        self.work_completed = 0;
-        self.work_total = 0;
-        self.work_bytes = 0;
-        self.work_kind = Some(WorkKind::Metadata);
-        self.show_handoff = false;
-        self.work_running = true;
+        self.begin_work(WorkKind::Metadata, 0);
+        self.metadata_filter = MetadataFilter::All;
+        self.metadata_query.clear();
         self.status = crate::i18n::text(
             "Preparing ExifTool metadata review…",
             "正在准备 ExifTool 元数据检查…",
@@ -3111,12 +3199,7 @@ impl PhotoArchiveApp {
         } else {
             self.copy_results.clear();
         }
-        self.work_completed = 0;
-        self.work_total = items.len();
-        self.work_bytes = 0;
-        self.work_kind = Some(WorkKind::Copy);
-        self.show_handoff = false;
-        self.work_running = true;
+        self.begin_work(WorkKind::Copy, items.len());
         self.status = crate::tr_format!(
             "Safely copying {} files…",
             "正在安全复制 {} 个文件…",
@@ -3166,12 +3249,7 @@ impl PhotoArchiveApp {
         }
         self.verify_results.clear();
         self.verify_coverage = None;
-        self.work_completed = 0;
-        self.work_total = pairs.len();
-        self.work_bytes = 0;
-        self.work_kind = Some(WorkKind::Verify);
-        self.show_handoff = false;
-        self.work_running = true;
+        self.begin_work(WorkKind::Verify, pairs.len());
         self.status = crate::tr_format!(
             "Rereading and verifying {} file pairs…",
             "正在重新读取并校验 {} 对文件…",
@@ -3218,12 +3296,7 @@ impl PhotoArchiveApp {
         }
         self.verify_results.clear();
         self.verify_coverage = None;
-        self.work_completed = 0;
-        self.work_total = 0;
-        self.work_bytes = 0;
-        self.work_kind = Some(WorkKind::Verify);
-        self.show_handoff = false;
-        self.work_running = true;
+        self.begin_work(WorkKind::Verify, 0);
         self.status = crate::i18n::text(
             "Independently scanning and comparing the source and destination folders…",
             "正在独立扫描并核对源目录与目标目录…",
@@ -3453,45 +3526,18 @@ impl PhotoArchiveApp {
                         self.metadata_previous_results.clear();
                     }
                     self.metadata_results = results;
-                    let current_results = &self.metadata_results;
-                    let keep_unchecked_acceptances = cancelled;
-                    self.accepted_metadata_warnings.retain(|path, status_pair| {
-                        current_results
+                    if !self.accepted_metadata_warnings.is_empty() {
+                        let statuses: BTreeMap<_, _> = self
+                            .metadata_results
                             .iter()
-                            .find(|item| &item.path == path)
-                            .is_some_and(|item| {
-                                (item.gps_status, item.time_status) == *status_pair
-                                    && metadata_record_is_warning(item)
-                            })
-                            || (keep_unchecked_acceptances
-                                && current_results.iter().all(|item| &item.path != path))
-                    });
-                    let passed = self
-                        .metadata_results
-                        .iter()
-                        .filter(|item| {
-                            item.gps_status == MetadataStatus::Valid
-                                && item.time_status == MetadataStatus::Valid
-                        })
-                        .count();
-                    let read_errors = self
-                        .metadata_results
-                        .iter()
-                        .filter(|item| {
-                            item.gps_status == MetadataStatus::ReadError
-                                || item.time_status == MetadataStatus::ReadError
-                        })
-                        .count();
-                    let warnings = self
-                        .metadata_results
-                        .iter()
-                        .filter(|item| metadata_record_is_warning(item))
-                        .count();
-                    let accepted_warnings = accepted_metadata_warning_count(
-                        &self.metadata_results,
-                        &self.accepted_metadata_warnings,
-                    );
-
+                            .map(|item| (&item.path, (item.gps_status, item.time_status)))
+                            .collect();
+                        self.accepted_metadata_warnings.retain(|path, pair| {
+                            statuses
+                                .get(path)
+                                .map_or(cancelled, |current| current == pair)
+                        });
+                    }
                     if cancelled {
                         self.status = crate::tr_format!(
                             "Metadata review canceled: {} completed; unreviewed items can be run again.",
@@ -3509,28 +3555,16 @@ impl PhotoArchiveApp {
                         );
                         self.apply_pending_stage();
                     } else {
-                        self.status = crate::tr_format!(
-                            "Metadata review complete: {} PASS, {} warnings ({} accepted), {} read errors. {}",
-                            "元数据检查完成：{} 项 PASS，{} 项警告（已接受 {} 项），{} 项读取错误。{}",
-                            passed,
-                            warnings,
-                            accepted_warnings,
-                            read_errors,
-                            error.as_deref().unwrap_or("")
+                        self.status = error.unwrap_or_default();
+                        self.handoff_title = crate::tr_format!(
+                            "Metadata review complete · {} files",
+                            "元数据检查完成 · {} 个文件",
+                            self.metadata_results.len()
                         );
-                        self.handoff_title =
-                            crate::i18n::text("Metadata review completed", "元数据检查已完成")
-                                .into();
-                        self.handoff_description = crate::tr_format!(
-                            "Read real metadata for {} current files individually: {} had valid GPS and capture time; {} warnings ({} accepted); {} read errors. EXIF, GPS, and capture-time results remain in memory for this session only. {}",
-                            "已逐项读取 {} 个当前文件的真实元数据：GPS 与拍摄时间均有效 {} 项；警告 {} 项（用户已接受 {} 项）；读取错误 {} 项。EXIF、GPS 和拍摄时间结果只保留在本次会话内存中。{}",
-                            self.metadata_results.len(),
-                            passed,
-                            warnings,
-                            accepted_warnings,
-                            read_errors,
-                            error.as_deref().unwrap_or("")
-                        );
+                        self.handoff_description = i18n::text(
+                            "Accepting a warning records a decision for this session. The photo and its metadata stay unchanged.",
+                            "接受警告只记录本次审核决定，照片和元数据保持原样。"
+                        ).into();
                         self.show_handoff = !self.apply_pending_stage() && self.stage == 4;
                     }
                     break;
@@ -3803,6 +3837,7 @@ impl PhotoArchiveApp {
         self.cancel_scan = Some(control);
         self.show_handoff = false;
         self.scanning = true;
+        self.result_generation[0] += 1;
         self.final_manifest = None;
         self.scan_progress = ScanProgress::default();
         self.last_scan = None;
@@ -4880,34 +4915,28 @@ fn find_resolved_metadata_fields(
         .collect()
 }
 
-fn metadata_record_is_warning(item: &MetadataRecord) -> bool {
-    let has_warning = [item.gps_status, item.time_status]
-        .into_iter()
-        .any(|status| {
-            matches!(
-                status,
-                MetadataStatus::Missing
-                    | MetadataStatus::Partial
-                    | MetadataStatus::Invalid
-                    | MetadataStatus::Unsupported
-            )
-        });
-    has_warning
-        && item.gps_status != MetadataStatus::ReadError
-        && item.time_status != MetadataStatus::ReadError
+impl MetadataStatus {
+    fn color(self) -> eframe::egui::Color32 {
+        use eframe::egui::Color32;
+        match self {
+            Self::ReadError => Color32::DARK_RED,
+            Self::Valid => Color32::from_rgb(19, 111, 80),
+            _ => Color32::from_rgb(147, 83, 7),
+        }
+    }
 }
 
-fn accepted_metadata_warning_count(
-    results: &[MetadataRecord],
+fn metadata_group(
+    item: &MetadataRecord,
     accepted: &BTreeMap<PathBuf, (MetadataStatus, MetadataStatus)>,
-) -> usize {
-    results
-        .iter()
-        .filter(|item| {
-            metadata_record_is_warning(item)
-                && accepted.get(&item.path) == Some(&(item.gps_status, item.time_status))
-        })
-        .count()
+) -> MetadataFilter {
+    use MetadataStatus::{ReadError, Valid};
+    match (item.gps_status, item.time_status) {
+        (ReadError, _) | (_, ReadError) => MetadataFilter::Errors,
+        (Valid, Valid) => MetadataFilter::All,
+        pair if accepted.get(&item.path) == Some(&pair) => MetadataFilter::Accepted,
+        _ => MetadataFilter::Pending,
+    }
 }
 
 fn default_archive_name(source: &Path) -> String {
@@ -5264,19 +5293,17 @@ mod tests {
             (MetadataStatus::Missing, MetadataStatus::Valid),
         )]);
 
-        assert!(metadata_record_is_warning(&warning));
         assert_eq!(
-            accepted_metadata_warning_count(&[warning.clone()], &accepted),
-            1
+            metadata_group(&warning, &accepted),
+            MetadataFilter::Accepted
         );
-
         let mut changed = warning;
         changed.gps_status = MetadataStatus::Partial;
-        assert_eq!(accepted_metadata_warning_count(&[changed], &accepted), 0);
-
-        let mut read_error = MetadataRecord::unsupported(path, "read error");
-        read_error.gps_status = MetadataStatus::ReadError;
-        assert!(!metadata_record_is_warning(&read_error));
+        assert_eq!(metadata_group(&changed, &accepted), MetadataFilter::Pending);
+        changed.gps_status = MetadataStatus::Valid;
+        assert_eq!(metadata_group(&changed, &accepted), MetadataFilter::All);
+        changed.gps_status = MetadataStatus::ReadError;
+        assert_eq!(metadata_group(&changed, &accepted), MetadataFilter::Errors);
     }
 
     fn temp_dir() -> PathBuf {

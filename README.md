@@ -18,13 +18,15 @@ On first launch, the interface defaults to English. Choose **English** or **中�
 
 Long lists show 25 entries per page. Use Previous, Next, or edit the page number. Copy and integrity checks summarize successful items and list failures separately.
 
-Completion leaves results on screen. Continue at the bottom or use the tabs to revisit stages. Tabs keep session results. Duplicate exclusions apply immediately. Save the review to keep the file list and hashes across restarts. More actions lets you clear results or quit the application.
+Completion leaves results on screen. Continue below the results or switch stages directly. Each stage keeps its results for the session. Duplicate exclusions apply immediately. Save the review to keep the file list and hashes across restarts. More actions lets you clear results or quit the application.
 
 Compare photos opens a centered two-column viewer. Hover over a shortened path to see it in full. Press Esc, click Close, or click outside to return to your place.
 
 Drop files or folders into Source Selection. Metadata Review reads dropped files immediately or selects one dropped folder. Duplicate Review accepts a folder. In routing, verification, backup and archive, drop one folder and click the button for its role. Start the task separately.
 
 Choose a stage in the sidebar or the Stages menu in a narrow window. Press Command+1–8 on Mac or Ctrl+1–8 on Windows to switch stages. The Aa menu sets the interface scale for this session. Task progress, pause and cancel controls stay at the bottom.
+
+In Metadata Review, search by filename or filter by Needs review, Accepted, or Read errors. Accepting a warning updates both counts immediately. You can undo it in Accepted. These decisions apply to the current session and leave files unchanged.
 
 ## Install from a release
 

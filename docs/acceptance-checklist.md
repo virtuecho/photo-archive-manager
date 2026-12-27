@@ -40,8 +40,8 @@ Use this checklist for each release candidate. Record actual results and evidenc
 ## Metadata and duplicate review
 
 - [ ] Check GPS and capture-time states for valid, missing, partial, invalid, unsupported, and read-error samples; valid `0,0` coordinates must not be rejected solely for being zero.
-- [ ] Modify a missing metadata field outside the app and run a full recheck; confirm the changed field is marked `RESOLVED` and dependent earlier results need rechecking.
-- [ ] Acknowledge a readable warning; confirm it is marked `ACCEPTED` without changing the underlying field state, then change the file and confirm the acknowledgement clears.
+- [ ] Modify a missing metadata field outside the app and run a full recheck; confirm the changed field is marked **Resolved** and dependent earlier results need rechecking.
+- [ ] Search for a file under **Needs review** and accept its warning. Verify that it moves to **Accepted**, that both counts update, and that Undo restores it. On a recheck, a changed field status clears the decision.
 - [ ] Compare trusted capture times, timezone handling, and known different cameras; filesystem timestamps must not be presented as capture times.
 - [ ] Confirm byte-identical files are reported without deletion, while visual candidates remain reviewable and can be excluded.
 - [ ] Test real phone and camera HEIC/HEIF samples, orientation, previews, perceptual hashes, and the 50-megapixel decode limit.

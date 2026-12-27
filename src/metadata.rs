@@ -59,12 +59,12 @@ pub enum MetadataStatus {
 impl MetadataStatus {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Valid => "VALID",
-            Self::Missing => "MISSING",
-            Self::Partial => "PARTIAL",
-            Self::Invalid => "INVALID",
-            Self::Unsupported => "UNSUPPORTED",
-            Self::ReadError => "READ_ERROR",
+            Self::Valid => crate::i18n::text("Valid", "有效"),
+            Self::Missing => crate::i18n::text("Missing", "缺失"),
+            Self::Partial => crate::i18n::text("Partial", "不完整"),
+            Self::Invalid => crate::i18n::text("Invalid", "无效"),
+            Self::Unsupported => crate::i18n::text("Unsupported", "暂不支持"),
+            Self::ReadError => crate::i18n::text("Read error", "读取错误"),
         }
     }
 }
