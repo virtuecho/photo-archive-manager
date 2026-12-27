@@ -12,6 +12,7 @@ use std::{
 
 mod archive;
 mod checkpoint;
+mod desktop;
 mod duplicates;
 pub mod files;
 pub mod i18n;
@@ -36,7 +37,7 @@ fn result_page<'a, T>(ui: &mut eframe::egui::Ui, key: &str, items: &'a [T]) -> &
     let pages = items.len().div_ceil(SIZE);
     let id = ui.make_persistent_id((key, items.len()));
     let mut page = ui.data(|data| data.get_temp::<usize>(id)).unwrap_or(1);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(
                 page > 1,
@@ -296,6 +297,7 @@ impl Default for ArchiveOptions {
 #[derive(Default)]
 struct PhotoArchiveApp {
     stage: usize,
+    icon: Option<eframe::egui::TextureHandle>,
     language: i18n::Language,
     roots: Vec<SourceRoot>,
     dropped_folder: Option<PathBuf>,
@@ -380,72 +382,7 @@ impl eframe::App for PhotoArchiveApp {
             self.copy_preview = None;
         }
 
-        eframe::egui::CentralPanel::default().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading(crate::i18n::text("Photo Archive Manager", "照片归档管理器"));
-                ui.with_layout(
-                    eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
-                    |ui| {
-                        let mut changed = ui
-                            .selectable_value(&mut self.language, i18n::Language::Chinese, "中文")
-                            .changed();
-                        changed |= ui
-                            .selectable_value(
-                                &mut self.language,
-                                i18n::Language::English,
-                                "English",
-                            )
-                            .changed();
-                        if changed {
-                            i18n::set_current_language(self.language);
-                            let _ = i18n::save_preference(self.language);
-                        }
-                    },
-                );
-            });
-            ui.separator();
-            self.drop_inputs(ui);
-            let available = ui.available_size();
-            let content_height = (available.y - 145.0).max(0.0);
-            ui.allocate_ui_with_layout(
-                eframe::egui::vec2(available.x, content_height),
-                eframe::egui::Layout::top_down(eframe::egui::Align::Min),
-                |ui| {
-                    eframe::egui::ScrollArea::vertical()
-                        .id_salt(("stage-content", self.stage))
-                        .auto_shrink([true, false])
-                        .show(ui, |ui| {
-                            ui.heading(crate::tr_format!(
-                                "Stage {} of 8: {}",
-                                "阶段 {} / 8：{}",
-                                self.stage + 1,
-                                stage_names()[self.stage]
-                            ));
-                            ui.add_space(12.0);
-                            ui.add_enabled_ui(
-                                self.active_stage().is_none_or(|task| task == self.stage),
-                                |ui| match self.stage {
-                                    0 => self.source_selection(ui),
-                                    1 => self.routing_stage(ui),
-                                    2 => self.copy_stage(ui),
-                                    3 => self.verification_stage(ui),
-                                    4 => self.metadata_stage(ui),
-                                    5 => self.duplicates_stage(ui),
-                                    6 => self.backup_stage(ui),
-                                    7 => self.archive_stage(ui),
-                                    _ => unreachable!(),
-                                },
-                            );
-                            if self.show_handoff {
-                                self.completion_actions(ui);
-                            }
-                        });
-                },
-            );
-            ui.separator();
-            self.footer(ui);
-        });
-
+        self.desktop(ui);
         self.candidate_preview_dialog(&ctx);
         if self.show_switch_prompt {
             self.stage_switch_dialog(&ctx);
@@ -510,6 +447,18 @@ impl PhotoArchiveApp {
             || self.show_licenses
         {
             self.dropped_folder = None;
+            if !files.is_empty() {
+                self.drop_error = Some(
+                    i18n::text(
+                        "Finish the current task or close the dialog, then drop again.",
+                        "请完成当前任务或关闭对话框，再拖入文件。",
+                    )
+                    .into(),
+                );
+            }
+            if let Some(error) = &self.drop_error {
+                ui.weak(error);
+            }
             return;
         }
         if !files.is_empty() {
@@ -535,13 +484,19 @@ impl PhotoArchiveApp {
                 );
             } else if paths.len() == 1 && paths[0].is_dir() {
                 self.dropped_folder = paths.into_iter().next();
-                self.show_handoff = false;
             } else {
                 self.drop_error = Some(i18n::text("Drop one folder here. Individual files are supported in Source Selection and Metadata Review.", "此处请拖入一个目录。单个文件可拖到来源选择或元数据检查。").into());
             }
         }
-        if let Some(error) = &self.drop_error {
-            ui.colored_label(eframe::egui::Color32::DARK_RED, error);
+        if let Some(error) = &self.drop_error
+            && ui
+                .horizontal_wrapped(|ui| {
+                    ui.colored_label(eframe::egui::Color32::DARK_RED, error);
+                    ui.button(i18n::text("Dismiss", "关闭")).clicked()
+                })
+                .inner
+        {
+            self.drop_error = None;
         }
         if let Some(path) = &self.dropped_folder {
             let label = crate::tr_format!(
@@ -581,7 +536,7 @@ impl PhotoArchiveApp {
         ui.label(crate::i18n::text("Add one or more folders. The read-only scan includes regular files and skips symbolic links.", "可添加多个来源目录。扫描以只读方式处理常规文件，跳过符号链接。"));
         ui.add_space(8.0);
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     !self.scanning && !self.work_running,
@@ -619,7 +574,7 @@ impl PhotoArchiveApp {
             if ui
                 .add_enabled(
                     !self.roots.is_empty() && !self.scanning && !self.work_running,
-                    eframe::egui::Button::new(crate::i18n::text("Scan Sources", "扫描来源")),
+                    desktop::primary(crate::i18n::text("Scan Sources", "扫描来源")),
                 )
                 .clicked()
             {
@@ -658,7 +613,7 @@ impl PhotoArchiveApp {
 
         ui.add_space(10.0);
         if self.scanning {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.spinner();
                 ui.label(crate::tr_format!(
                     "Scanning: {} files, {}, {} directories visited",
@@ -736,10 +691,6 @@ impl PhotoArchiveApp {
                 );
             }
         }
-        if !self.status.is_empty() {
-            ui.add_space(6.0);
-            ui.label(i18n::localize_dynamic(self.language, &self.status));
-        }
     }
 
     fn routing_stage(&mut self, ui: &mut eframe::egui::Ui) {
@@ -759,7 +710,7 @@ impl PhotoArchiveApp {
         }
 
         let mut routes_changed = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(crate::i18n::text("New Extension", "新增扩展名"));
             ui.add_enabled(
                 !self.work_running,
@@ -804,7 +755,7 @@ impl PhotoArchiveApp {
             .max_height(420.0)
             .show(ui, |ui| {
                 for (index, route) in self.routes.iter_mut().enumerate() {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let count = summary
                             .files
                             .iter()
@@ -899,10 +850,7 @@ impl PhotoArchiveApp {
         if ui
             .add_enabled(
                 !self.scanning && !self.work_running,
-                eframe::egui::Button::new(crate::i18n::text(
-                    "Review routing summary",
-                    "查看分类汇总",
-                )),
+                desktop::primary(crate::i18n::text("Review routing summary", "查看分类汇总")),
             )
             .clicked()
         {
@@ -922,7 +870,7 @@ impl PhotoArchiveApp {
                     "Found {} unfinished copy item(s). Recovery rereads the source and existing target; mismatched targets are not overwritten.", "发现上次未完成的文件复制：{} 项。恢复时会重新读取源与已有目标；不匹配的目标不会覆盖。",
                     items.len()
                 ));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .add_enabled(
                             !self.work_running,
@@ -1019,7 +967,7 @@ impl PhotoArchiveApp {
             .filter(|item| item.result.is_ok())
             .count();
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let blocked = self.work_running
                 || plan.items.is_empty()
                 || plan.overlap > 0
@@ -1028,10 +976,7 @@ impl PhotoArchiveApp {
                 if ui
                     .add_enabled(
                         !blocked,
-                        eframe::egui::Button::new(crate::i18n::text(
-                            "Start Safe Copy",
-                            "开始安全复制",
-                        )),
+                        desktop::primary(crate::i18n::text("Start Safe Copy", "开始安全复制")),
                     )
                     .clicked()
                 {
@@ -1053,19 +998,6 @@ impl PhotoArchiveApp {
                     .clicked()
             {
                 self.start_copy(plan.items.clone(), true, false);
-            }
-            if self.work_running
-                && self.work_kind == Some(WorkKind::Copy)
-                && ui
-                    .button(crate::i18n::text(
-                        "Cancel (stop after the current file)",
-                        "取消（完成当前文件后停止）",
-                    ))
-                    .clicked()
-            {
-                if let Some(control) = &self.work_control {
-                    control.cancel();
-                }
             }
         });
         self.copy_preview = Some(plan);
@@ -1120,7 +1052,7 @@ impl PhotoArchiveApp {
             .iter()
             .filter(|item| item.result.is_ok())
             .count();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(crate::tr_format!(
                 "Copy pairs to review: {valid_pairs}",
                 "可复核的复制项：{valid_pairs}"
@@ -1141,7 +1073,7 @@ impl PhotoArchiveApp {
         ui.add_space(8.0);
         ui.separator();
         ui.label(crate::i18n::text("Independent verification: choose a source folder and an organized folder. Match relative paths and compare file counts, missing and extra files, and SHA-256.", "独立校验：选择一个来源文件夹和一个整理后文件夹，按相对路径匹配并核对文件数、缺失/多余文件及 SHA-256。"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if let Some(path) = folder_input(
                 ui,
                 !self.work_running && !self.scanning,
@@ -1175,7 +1107,7 @@ impl PhotoArchiveApp {
                     !self.work_running
                         && self.direct_verify_source.is_some()
                         && self.direct_verify_target.is_some(),
-                    eframe::egui::Button::new(crate::i18n::text(
+                    desktop::primary(crate::i18n::text(
                         "Verify These Folders Independently",
                         "独立校验这两个文件夹",
                     )),
@@ -1195,16 +1127,7 @@ impl PhotoArchiveApp {
                 path.display()
             ));
         }
-        if self.work_running && self.work_kind == Some(WorkKind::Verify) {
-            if ui
-                .button(crate::i18n::text("Cancel Verification", "取消校验"))
-                .clicked()
-            {
-                if let Some(control) = &self.work_control {
-                    control.cancel();
-                }
-            }
-        }
+
         if let Some(coverage) = &self.verify_coverage {
             ui.separator();
             ui.label(crate::tr_format!(
@@ -1229,7 +1152,6 @@ impl PhotoArchiveApp {
             }
         }
         if !self.verify_results.is_empty() {
-            ui.weak(i18n::localize_dynamic(self.language, &self.status));
             let matching = self
                 .verify_results
                 .iter()
@@ -1296,7 +1218,7 @@ impl PhotoArchiveApp {
             .iter()
             .filter(|item| item.result.is_ok())
             .count();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     !self.work_running && copied_files > 0,
@@ -1339,7 +1261,7 @@ impl PhotoArchiveApp {
             if ui
                 .add_enabled(
                     !self.work_running && self.metadata_directory.is_some(),
-                    eframe::egui::Button::new(crate::i18n::text(
+                    desktop::primary(crate::i18n::text(
                         "Scan Folder and Check / Recheck",
                         "扫描目录并检查 / 重新检查",
                     )),
@@ -1347,19 +1269,6 @@ impl PhotoArchiveApp {
                 .clicked()
             {
                 self.start_metadata_for_directory();
-            }
-            if self.work_running
-                && self.work_kind == Some(WorkKind::Metadata)
-                && ui
-                    .button(crate::i18n::text(
-                        "Cancel Metadata Review",
-                        "取消元数据检查",
-                    ))
-                    .clicked()
-            {
-                if let Some(control) = &self.work_control {
-                    control.cancel();
-                }
             }
         });
         if let Some(path) = &self.metadata_directory {
@@ -1371,9 +1280,6 @@ impl PhotoArchiveApp {
         }
         ui.add_space(8.0);
 
-        if !self.status.is_empty() {
-            ui.label(i18n::localize_dynamic(self.language, &self.status));
-        }
         if !self.metadata_results.is_empty() {
             let valid_gps = self
                 .metadata_results
@@ -1600,7 +1506,7 @@ impl PhotoArchiveApp {
             if ui
                 .add_enabled(
                     idle && self.duplicate_directory.is_some(),
-                    eframe::egui::Button::new(crate::i18n::text(
+                    desktop::primary(crate::i18n::text(
                         "Full Rescan and Review",
                         "完整重新扫描并检查",
                     )),
@@ -1608,15 +1514,6 @@ impl PhotoArchiveApp {
                 .clicked()
             {
                 self.start_duplicate_scan();
-            }
-            if self.work_running
-                && self.work_kind == Some(WorkKind::Duplicates)
-                && ui
-                    .button(crate::i18n::text("Cancel Duplicate Review", "取消重复检查"))
-                    .clicked()
-                && let Some(control) = &self.work_control
-            {
-                control.cancel();
             }
         });
         if let Some(path) = &self.duplicate_directory {
@@ -1657,9 +1554,6 @@ impl PhotoArchiveApp {
             .into();
         }
         ui.weak(crate::i18n::text("Time comparison requires a time zone. Videos use hashes and timestamps. JPEG, PNG, HEIC and HEIF also support visual comparison and preview.", "时间比较需要时区信息。视频按哈希和时间匹配。JPEG、PNG、HEIC 和 HEIF 还可进行画面比较和预览。"));
-        if !self.status.is_empty() {
-            ui.label(i18n::localize_dynamic(self.language, &self.status));
-        }
 
         if self
             .duplicate_report
@@ -1931,7 +1825,7 @@ impl PhotoArchiveApp {
             let mut mapping = self.backup_mappings[index].clone();
             let mut remove_target = None;
             ui.group(|ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.strong(crate::tr_format!(
                         "Source Folder {}",
                         "来源文件夹 {}",
@@ -2055,7 +1949,7 @@ impl PhotoArchiveApp {
                 "Found an unfinished backup task with {} source(s) and {target_count} destination(s). Recovery rescans the sources and verifies existing destinations; mismatched files are not overwritten.", "发现上次未完成的备份任务：{} 个来源、{target_count} 个目标。恢复会重新扫描来源，并校验已有目标；不会覆盖不匹配的文件。",
                 mappings.len()
             ));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(
                         !self.work_running,
@@ -2087,12 +1981,12 @@ impl PhotoArchiveApp {
             .backup_mappings
             .iter()
             .any(|mapping| mapping.source.is_some() && !mapping.targets.is_empty());
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     !self.work_running && ready && self.pending_backup_resume.is_none(),
-                    eframe::egui::Button::new(crate::i18n::text(
-                        "Start / Retry Copy and Verify",
+                    desktop::primary(crate::i18n::text(
+                        "Copy and verify",
                         "开始 / 重试复制并校验",
                     )),
                 )
@@ -2112,19 +2006,7 @@ impl PhotoArchiveApp {
             {
                 self.start_backup(true, false);
             }
-            if self.work_running
-                && self.work_kind == Some(WorkKind::Backup)
-                && ui
-                    .button(crate::i18n::text("Cancel Backup", "取消备份"))
-                    .clicked()
-                && let Some(control) = &self.work_control
-            {
-                control.cancel();
-            }
         });
-        if !self.status.is_empty() {
-            ui.label(i18n::localize_dynamic(self.language, &self.status));
-        }
         if !self.backup_verification.is_empty() {
             ui.separator();
             ui.heading(crate::i18n::text(
@@ -2306,7 +2188,7 @@ impl PhotoArchiveApp {
                 |path| path.display().to_string(),
             ));
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(crate::i18n::text(
                 "Archive name (default date is UTC; editable)",
                 "归档名称（默认日期为 UTC，可修改）",
@@ -2388,7 +2270,7 @@ impl PhotoArchiveApp {
                 self.status = crate::i18n::text("Cleared the stage ⑥ review manifest on this device. The archive will build its input manifest by rescanning the selected folder.", "已清除本机阶段⑥审核清单；归档将按所选目录重新建立输入清单。").into();
             }
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(crate::i18n::text("Password", "密码"));
             ui.add_enabled(
                 !self.work_running,
@@ -2427,12 +2309,12 @@ impl PhotoArchiveApp {
             && self.archive_password == self.archive_confirmation;
         let recovering =
             self.pending_archive_resume.is_some() && self.work_kind != Some(WorkKind::Archive);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if recovering {
                 if ui
                     .add_enabled(
                         !self.work_running && ready,
-                        eframe::egui::Button::new(crate::i18n::text(
+                        desktop::primary(crate::i18n::text(
                             "Rescan and Rebuild Archive",
                             "重新扫描并重建归档",
                         )),
@@ -2456,7 +2338,7 @@ impl PhotoArchiveApp {
             } else if ui
                 .add_enabled(
                     !self.work_running && ready,
-                    eframe::egui::Button::new(crate::i18n::text(
+                    desktop::primary(crate::i18n::text(
                         "Create and Verify Encrypted Archive",
                         "创建并验证加密归档",
                     )),
@@ -2464,15 +2346,6 @@ impl PhotoArchiveApp {
                 .clicked()
             {
                 self.start_archive();
-            }
-            if self.work_running
-                && self.work_kind == Some(WorkKind::Archive)
-                && ui
-                    .button(crate::i18n::text("Cancel Archive", "取消归档"))
-                    .clicked()
-                && let Some(control) = &self.work_control
-            {
-                control.cancel();
             }
         });
         if recovering {
@@ -2486,9 +2359,6 @@ impl PhotoArchiveApp {
                 eframe::egui::Color32::DARK_RED,
                 crate::i18n::text("The passwords do not match.", "两次输入的密码不一致。"),
             );
-        }
-        if !self.status.is_empty() {
-            ui.label(i18n::localize_dynamic(self.language, &self.status));
         }
     }
 
@@ -3081,7 +2951,7 @@ impl PhotoArchiveApp {
                         show_candidate_preview(&mut cols[1], second_path, second, height);
                     });
                 } else {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.spinner();
                         ui.label(i18n::text("Loading photos…", "正在加载照片…"));
                     });
@@ -3999,247 +3869,6 @@ impl PhotoArchiveApp {
         }
     }
 
-    fn footer(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.add_enabled_ui(!self.pending_pause_switch, |ui| {
-            ui.horizontal(|ui| {
-                for (index, label) in stage_names().iter().enumerate() {
-                    let marker = if index == self.stage { "●" } else { "○" };
-                    if ui
-                        .selectable_label(
-                            index == self.stage,
-                            format!("{} {}\n{}", marker, index + 1, label),
-                        )
-                        .clicked()
-                    {
-                        self.request_stage(index);
-                    }
-                }
-                if ui
-                    .button(crate::i18n::text("Open-Source Licenses", "开源许可"))
-                    .clicked()
-                {
-                    self.show_licenses = true;
-                }
-            });
-        });
-        ui.separator();
-        ui.horizontal(|ui| {
-            if self.scanning {
-                ui.spinner();
-                let paused = self
-                    .cancel_scan
-                    .as_ref()
-                    .is_some_and(TaskControl::is_paused);
-                ui.label(if paused {
-                    crate::tr_format!(
-                        "Stage task: scan paused · {} files found / {}",
-                        "阶段任务：扫描暂停中 · 已发现 {} 个文件 / {}",
-                        self.scan_progress.files,
-                        format_bytes(self.scan_progress.bytes)
-                    )
-                } else {
-                    crate::tr_format!(
-                        "Stage task: {} files found / {}",
-                        "阶段任务：已发现 {} 个文件 / {}",
-                        self.scan_progress.files,
-                        format_bytes(self.scan_progress.bytes)
-                    )
-                });
-            } else if self.work_running {
-                ui.spinner();
-                if self.pending_pause_switch {
-                    ui.label(crate::i18n::text(
-                        "Waiting for the current file to reach a safe boundary…",
-                        "等待当前文件到达安全边界…",
-                    ));
-                } else if self
-                    .work_control
-                    .as_ref()
-                    .is_some_and(TaskControl::is_paused)
-                {
-                    ui.label(crate::i18n::text(
-                        "Task paused (at a safe processing boundary).",
-                        "任务暂停中（在安全处理边界生效）。",
-                    ));
-                }
-                let operation = match self.work_kind {
-                    Some(WorkKind::Copy) => crate::tr_format!(
-                        "Copying {} / {} items, {} written",
-                        "复制 {} / {} 项，已写入 {}",
-                        self.work_completed,
-                        self.work_total,
-                        format_bytes(self.work_bytes)
-                    ),
-                    Some(WorkKind::Verify) => {
-                        crate::tr_format!(
-                            "Verifying {} / {} items",
-                            "校验 {} / {} 项",
-                            self.work_completed,
-                            self.work_total
-                        )
-                    }
-                    Some(WorkKind::Metadata) => crate::tr_format!(
-                        "Reading metadata {} / {} items",
-                        "读取元数据 {} / {} 项",
-                        self.work_completed,
-                        self.work_total
-                    ),
-                    Some(WorkKind::Duplicates) => {
-                        crate::tr_format!(
-                            "Reviewing duplicates {} / {} items",
-                            "重复检查 {} / {} 项",
-                            self.work_completed,
-                            self.work_total
-                        )
-                    }
-                    Some(WorkKind::Backup) => crate::tr_format!(
-                        "Copying and verifying {} / {} items, {} written",
-                        "复制并校验 {} / {} 项，已写入 {}",
-                        self.work_completed,
-                        self.work_total,
-                        format_bytes(self.work_bytes)
-                    ),
-                    Some(WorkKind::Archive) => crate::tr_format!(
-                        "Archiving and verifying {} / {} items, {} processed",
-                        "归档与验证 {} / {} 项，已处理 {}",
-                        self.work_completed,
-                        self.work_total,
-                        format_bytes(self.work_bytes)
-                    ),
-                    None => crate::i18n::text("Preparing stage task…", "准备阶段任务…").into(),
-                };
-                ui.label(crate::tr_format!(
-                    "Stage task: {operation}",
-                    "阶段任务：{operation}"
-                ));
-            } else if self.show_handoff {
-                ui.strong(i18n::localize_dynamic(self.language, &self.handoff_title));
-            } else if self.pending_copy_resume.is_some() {
-                ui.label(crate::i18n::text(
-                    "Stage status: unfinished routing copy can be resumed",
-                    "阶段状态：发现可恢复的分类复制任务",
-                ));
-            } else if self.pending_backup_resume.is_some() {
-                ui.label(crate::i18n::text(
-                    "Stage status: unfinished backup can be resumed",
-                    "阶段状态：发现可恢复的备份任务",
-                ));
-            } else if self.last_scan.is_some() {
-                ui.label(crate::i18n::text(
-                    "Stage status: scanned (source manifest is kept in this session’s memory)",
-                    "阶段状态：已扫描（来源文件清单保存在当前会话内存中）",
-                ));
-            } else {
-                ui.label(crate::i18n::text(
-                    "Ready · Navigation keeps session results",
-                    "就绪 · 切换阶段会保留本次结果",
-                ));
-            }
-            ui.with_layout(
-                eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
-                |ui| {
-                    if self.pending_pause_switch {
-                        ui.add_enabled(
-                            false,
-                            eframe::egui::Button::new(crate::i18n::text(
-                                "Waiting for a safe boundary…",
-                                "等待安全边界…",
-                            )),
-                        );
-                    } else if (self.scanning || self.work_running)
-                        && let Some(control) =
-                            self.cancel_scan.as_ref().or(self.work_control.as_ref())
-                    {
-                        let paused = control.is_paused();
-                        if ui
-                            .button(if paused {
-                                crate::i18n::text("Resume Task", "恢复任务")
-                            } else {
-                                crate::i18n::text("Pause Task", "暂停任务")
-                            })
-                            .clicked()
-                        {
-                            control.set_paused(!paused);
-                        }
-                    }
-                    ui.add_enabled_ui(!self.pending_pause_switch, |ui| {
-                        if ui
-                            .add_enabled(
-                                self.stage < 7,
-                                eframe::egui::Button::new(crate::i18n::text(
-                                    "Next Stage →",
-                                    "下一阶段 →",
-                                )),
-                            )
-                            .clicked()
-                        {
-                            self.request_stage((self.stage + 1).min(8 - 1));
-                        }
-                        if ui
-                            .button(crate::i18n::text("← Previous Stage", "← 上一阶段"))
-                            .clicked()
-                        {
-                            self.request_stage(self.stage.saturating_sub(1));
-                        }
-                    });
-                    if self.scanning
-                        && ui
-                            .button(crate::i18n::text("Cancel Scan", "取消扫描"))
-                            .clicked()
-                    {
-                        if let Some(control) = &self.cancel_scan {
-                            control.cancel();
-                            self.status =
-                                crate::i18n::text("Canceling scan…", "正在取消扫描…").into();
-                        }
-                    }
-                    if self.work_running
-                        && ui
-                            .button(crate::i18n::text("Cancel Current Task", "取消当前任务"))
-                            .clicked()
-                    {
-                        if let Some(control) = &self.work_control {
-                            control.cancel();
-                        }
-                    }
-                },
-            );
-        });
-        if self.work_running && self.work_total > 0 {
-            ui.add(
-                eframe::egui::ProgressBar::new(self.work_completed as f32 / self.work_total as f32)
-                    .text(format!("{} / {}", self.work_completed, self.work_total)),
-            );
-        } else if self.scanning {
-            ui.add(
-                eframe::egui::ProgressBar::new(0.0)
-                    .animate(
-                        !self
-                            .cancel_scan
-                            .as_ref()
-                            .is_some_and(TaskControl::is_paused),
-                    )
-                    .text(
-                        if self
-                            .cancel_scan
-                            .as_ref()
-                            .is_some_and(TaskControl::is_paused)
-                        {
-                            crate::i18n::text("Scan paused", "扫描暂停中")
-                        } else {
-                            crate::i18n::text("Enumerating files", "正在枚举文件")
-                        },
-                    ),
-            );
-        }
-        if self.show_handoff {
-            ui.weak(i18n::text(
-                "Review the results at your pace. Continue or quit at the end of this page.",
-                "可继续查看结果，在页面末尾选择下一步或退出应用。",
-            ));
-        }
-    }
-
     fn start_scan(&mut self) {
         let roots: Vec<PathBuf> = self.roots.iter().map(|root| root.path.clone()).collect();
         self.invalidate_copy_plan();
@@ -4808,9 +4437,7 @@ impl PhotoArchiveApp {
                 self.archive_output_directory = None;
                 self.archive_name.clear();
                 self.archive_name_custom = false;
-                self.archive_password.zeroize();
-                self.archive_confirmation.zeroize();
-                self.archive_show_password = false;
+                self.clear_archive_password();
                 self.status =
                         crate::i18n::text("Archive results were not carried forward. Any archive already created remains on disk. The workflow returned to stage ①.", "本次归档结果未携带；已生成的归档文件保留在磁盘上。流程返回阶段①。").into();
                 self.stage = 0;
@@ -4896,6 +4523,7 @@ impl PhotoArchiveApp {
                 return;
             }
         }
+        self.status.clear();
         self.enter_stage(stage);
     }
 
@@ -4984,8 +4612,7 @@ impl PhotoArchiveApp {
 
 impl Drop for PhotoArchiveApp {
     fn drop(&mut self) {
-        self.archive_password.zeroize();
-        self.archive_confirmation.zeroize();
+        self.clear_archive_password();
     }
 }
 
@@ -5627,12 +5254,11 @@ fn restored_backup_mapping(mapping: checkpoint::SavedBackupMapping) -> BackupMap
 }
 
 fn main() -> eframe::Result {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../resources/icons/AppIcon.png"))
+        .expect("embedded application icon");
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_icon(
-                eframe::icon_data::from_png_bytes(include_bytes!("../resources/icons/AppIcon.png"))
-                    .expect("embedded application icon"),
-            )
+            .with_icon(icon.clone())
             .with_inner_size([1080.0, 720.0])
             .with_min_inner_size([820.0, 560.0]),
         ..Default::default()
@@ -5641,10 +5267,17 @@ fn main() -> eframe::Result {
         "Photo Archive Manager",
         options,
         Box::new(|creation_context| {
-            creation_context
-                .egui_ctx
-                .set_visuals(eframe::egui::Visuals::light());
+            let ctx = &creation_context.egui_ctx;
+            desktop::configure(ctx);
             let mut app = PhotoArchiveApp::default();
+            app.icon = Some(ctx.load_texture(
+                "app-icon",
+                eframe::egui::ColorImage::from_rgba_unmultiplied(
+                    [icon.width as usize, icon.height as usize],
+                    &icon.rgba,
+                ),
+                Default::default(),
+            ));
             app.language = i18n::load_preference();
             i18n::set_current_language(app.language);
             app.restore_saved_review();

@@ -24,6 +24,8 @@ Compare photos opens a centered two-column viewer. Hover over a shortened path t
 
 Drop files or folders into Source Selection. Metadata Review reads dropped files immediately or selects one dropped folder. Duplicate Review accepts a folder. In routing, verification, backup and archive, drop one folder and click the button for its role. Start the task separately.
 
+Choose a stage in the sidebar or the Stages menu in a narrow window. Press Command+1–8 on Mac or Ctrl+1–8 on Windows to switch stages. The Aa menu sets the interface scale for this session. Task progress, pause and cancel controls stay at the bottom.
+
 ## Install from a release
 
 Choose the ZIP for your computer. On a Mac, check **About This Mac** for an Apple chip (arm64) or Intel processor (x86_64). Extract the ZIP and drag **Photo Archive Manager.app** to Applications. On Windows x86_64, extract the whole folder and open `photo-archive-manager.exe`.
