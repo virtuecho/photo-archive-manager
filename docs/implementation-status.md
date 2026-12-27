@@ -18,6 +18,7 @@ The app has eight directly accessible stages: scan folders; set extension-based 
 - The archive writer creates its temporary file exclusively and buffers small writes in 1 MiB batches before syncing the completed archive.
 - The interface supports US English and Simplified Chinese. English is the first-run default; the visible **English** and **中文** controls switch immediately without restarting and remember the selection.
 - Review either photo in a pair using Exclude A or Exclude B. Adjusting the visual similarity threshold updates labels immediately and preserves selections. Changing the time window requires a rescan.
+- An unfinished switch request stays on the results page if the task finishes first. While a task is paused, other stages are read-only. Backup and archive jobs keep their recovery records until the worker finishes.
 
 ## Build and package outputs
 

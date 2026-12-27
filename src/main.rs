@@ -422,17 +422,20 @@ impl eframe::App for PhotoArchiveApp {
                                 stage_names()[self.stage]
                             ));
                             ui.add_space(12.0);
-                            match self.stage {
-                                0 => self.source_selection(ui),
-                                1 => self.routing_stage(ui),
-                                2 => self.copy_stage(ui),
-                                3 => self.verification_stage(ui),
-                                4 => self.metadata_stage(ui),
-                                5 => self.duplicates_stage(ui),
-                                6 => self.backup_stage(ui),
-                                7 => self.archive_stage(ui),
-                                _ => unreachable!(),
-                            }
+                            ui.add_enabled_ui(
+                                self.active_stage().is_none_or(|task| task == self.stage),
+                                |ui| match self.stage {
+                                    0 => self.source_selection(ui),
+                                    1 => self.routing_stage(ui),
+                                    2 => self.copy_stage(ui),
+                                    3 => self.verification_stage(ui),
+                                    4 => self.metadata_stage(ui),
+                                    5 => self.duplicates_stage(ui),
+                                    6 => self.backup_stage(ui),
+                                    7 => self.archive_stage(ui),
+                                    _ => unreachable!(),
+                                },
+                            );
                             if self.show_handoff {
                                 self.completion_actions(ui);
                             }
@@ -461,6 +464,20 @@ impl eframe::App for PhotoArchiveApp {
 }
 
 impl PhotoArchiveApp {
+    fn active_stage(&self) -> Option<usize> {
+        if self.scanning {
+            return Some(0);
+        }
+        self.work_kind.map(|kind| match kind {
+            WorkKind::Copy => 2,
+            WorkKind::Verify => 3,
+            WorkKind::Metadata => 4,
+            WorkKind::Duplicates => 5,
+            WorkKind::Backup => 6,
+            WorkKind::Archive => 7,
+        })
+    }
+
     fn add_sources(&mut self, paths: Vec<PathBuf>) {
         let mut changed = false;
         for path in paths {
@@ -1871,7 +1888,10 @@ impl PhotoArchiveApp {
                     "Stage ⑥ Final Manifest: {} confirmed files. For backup sources overlapping {}, only these paths will be processed and checked with SHA-256. {}", "阶段⑥ Final Manifest：{} 个已确认文件；与 {} 重叠的备份来源只处理这些路径并核对 SHA-256。{}",
                     count, root, checkpoint_note
                 ));
-                if ui.button(crate::i18n::text("Clear Review Manifest", "清除审核清单")).clicked() {
+                if ui.add_enabled(
+                    !self.scanning && !self.work_running,
+                    eframe::egui::Button::new(i18n::text("Clear Review Manifest", "清除审核清单")),
+                ).clicked() {
                     clear_review = true;
                 }
             });
@@ -2356,7 +2376,10 @@ impl PhotoArchiveApp {
                     "Stage ⑥ Final Manifest: archive only the {} confirmed files and verify their SHA-256. {}", "阶段⑥ Final Manifest：只归档其中 {} 个已确认文件，并核对其 SHA-256；{}",
                     count, checkpoint_note
                 ));
-                if ui.button(crate::i18n::text("Clear Review Manifest", "清除审核清单")).clicked() {
+                if ui.add_enabled(
+                    !self.scanning && !self.work_running,
+                    eframe::egui::Button::new(i18n::text("Clear Review Manifest", "清除审核清单")),
+                ).clicked() {
                     clear_review = true;
                 }
             });
@@ -2394,8 +2417,7 @@ impl PhotoArchiveApp {
                 )
                 .clicked()
             {
-                self.archive_password.zeroize();
-                self.archive_confirmation.zeroize();
+                self.clear_archive_password();
             }
         });
         let ready = self.archive_source.is_some()
@@ -2403,8 +2425,10 @@ impl PhotoArchiveApp {
             && !self.archive_name.trim().is_empty()
             && !self.archive_password.is_empty()
             && self.archive_password == self.archive_confirmation;
+        let recovering =
+            self.pending_archive_resume.is_some() && self.work_kind != Some(WorkKind::Archive);
         ui.horizontal(|ui| {
-            if self.pending_archive_resume.is_some() {
+            if recovering {
                 if ui
                     .add_enabled(
                         !self.work_running && ready,
@@ -2451,7 +2475,7 @@ impl PhotoArchiveApp {
                 control.cancel();
             }
         });
-        if self.pending_archive_resume.is_some() {
+        if recovering {
             ui.weak(crate::i18n::text("Enter the password again to rebuild and verify the archive. Check for leftover temporary files. Choose a new name if the destination already exists.", "请输入密码以重新创建和校验归档。请检查上次中断留下的临时文件。若目标已存在，请换用新名称。"));
         }
         if !self.archive_password.is_empty()
@@ -3498,12 +3522,19 @@ impl PhotoArchiveApp {
                     self.work_control = None;
                     self.copy_preview = None;
                     self.copy_results.extend(results);
-                    if !cancelled && self.copy_results.iter().all(|item| item.result.is_ok()) {
+                    let passed = self
+                        .copy_results
+                        .iter()
+                        .filter(|item| item.result.is_ok())
+                        .count();
+                    let failed = self.copy_results.len() - passed;
+                    let mut recovery_warning = String::new();
+                    if !cancelled && failed == 0 {
                         self.pending_copy_resume = None;
                         if let Err(error) = checkpoint::clear_pending_copy() {
-                            self.status = crate::tr_format!(
-                                "Copy finished, but the recovery checkpoint could not be cleared: {error}. Existing destinations will be checked again at next launch.",
-                                "复制已完成，但无法清除恢复检查点：{error}。下次启动时会重新核对已存在目标。"
+                            recovery_warning = crate::tr_format!(
+                                " The recovery record could not be cleared: {error}. The app will check existing copies again at next launch.",
+                                " 恢复记录清除失败：{error}。下次启动时会重新检查已有副本。"
                             );
                         }
                     } else {
@@ -3518,12 +3549,6 @@ impl PhotoArchiveApp {
                                     .ok()
                             });
                     }
-                    let passed = self
-                        .copy_results
-                        .iter()
-                        .filter(|item| item.result.is_ok())
-                        .count();
-                    let failed = self.copy_results.len() - passed;
                     if cancelled {
                         self.status = crate::tr_format!(
                             "Copy stopped: {passed} completed, {failed} failed; remaining items were not started. The recovery plan was saved. Resume after relaunch and verify existing destinations.",
@@ -3532,15 +3557,15 @@ impl PhotoArchiveApp {
                         self.apply_pending_stage();
                     } else {
                         self.status = crate::tr_format!(
-                            "Copy stage ended: {passed} succeeded, {failed} failed. Source files were not modified.",
-                            "复制阶段结束：成功 {passed}，失败 {failed}。来源文件未修改。 "
+                            "Copy stage ended: {passed} succeeded, {failed} failed. Source files were not modified.{recovery_warning}",
+                            "复制阶段结束：成功 {passed}，失败 {failed}。来源文件未修改。{recovery_warning}"
                         );
                         self.handoff_title =
                             crate::i18n::text("Routing and copy completed", "分类复制已完成")
                                 .into();
                         self.handoff_description = crate::tr_format!(
-                            "This stage produced {} copy results: {} succeeded, {} failed. Unfinished copy plans are saved in a private local checkpoint. Resume after the next launch; existing targets are reread and verified. The next stage rereads sources and targets to calculate SHA-256.",
-                            "本阶段产生 {} 项复制结果，成功 {} 项、失败 {} 项。未完成复制计划保存在本机私有检查点；下次启动可选择恢复，已有目标会重新读取并校验。下一阶段仍会重新读取源和目标文件计算 SHA-256。",
+                            "This stage produced {} copy results: {} succeeded, {} failed. Unfinished copy plans are saved in a private local checkpoint. Resume after the next launch; existing targets are reread and verified. The next stage rereads sources and targets to calculate SHA-256.{recovery_warning}",
+                            "本阶段产生 {} 项复制结果，成功 {} 项、失败 {} 项。未完成复制计划保存在本机私有检查点；下次启动可选择恢复，已有目标会重新读取并校验。下一阶段仍会重新读取源和目标文件计算 SHA-256。{recovery_warning}",
                             self.copy_results.len(),
                             passed,
                             failed
@@ -3774,7 +3799,7 @@ impl PhotoArchiveApp {
                     copies,
                     verification,
                     cancelled,
-                    error,
+                    mut error,
                     verify_only,
                 }) => {
                     self.work_running = false;
@@ -3795,10 +3820,13 @@ impl PhotoArchiveApp {
                             self.pending_backup_resume = Some(self.backup_mappings.clone());
                         } else {
                             self.pending_backup_resume = None;
-                            if let Err(error) = checkpoint::clear_pending_backup() {
-                                self.status = crate::tr_format!(
-                                    "Backup finished, but the recovery checkpoint could not be cleared: {error}. The destinations will be rescanned and verified next time.",
-                                    "备份已完成，但无法清除恢复检查点：{error}。下次启动会重新扫描并核对目标。"
+                            if let Err(reason) = checkpoint::clear_pending_backup() {
+                                append_task_error(
+                                    &mut error,
+                                    crate::tr_format!(
+                                        "The recovery record could not be cleared: {reason}. The app will verify the destinations again at next launch.",
+                                        "恢复记录清除失败：{reason}。下次启动时会重新检查备份目标。"
+                                    ),
                                 );
                             }
                         }
@@ -3815,7 +3843,13 @@ impl PhotoArchiveApp {
                     }
                     self.backup_verification = verification;
                     let warning = error.unwrap_or_default();
-                    if cancelled {
+                    if cancelled && verify_only {
+                        self.status = crate::tr_format!(
+                            "Backup recheck canceled. {verified} passed, {verify_failed} failed. {warning}",
+                            "备份复查已取消。已通过 {verified} 项，失败 {verify_failed} 项。{warning}"
+                        );
+                        self.apply_pending_stage();
+                    } else if cancelled {
                         self.status = crate::tr_format!(
                             "Backup canceled: {copied} copied, {copy_failed} failed; read-back verification {verified} PASS, {verify_failed} FAIL. Recovery info was saved; rescan and resume next time. {warning}",
                             "备份已取消：复制成功 {copied} 项、失败 {copy_failed} 项；读回校验 PASS {verified} 项、FAIL {verify_failed} 项。恢复记录已保存，下次可重新扫描并继续。{warning}"
@@ -3958,6 +3992,7 @@ impl PhotoArchiveApp {
                     self.work_receiver = None;
                     self.work_control = None;
                     self.status = crate::i18n::text("Background processing ended unexpectedly. Check the results and run again.", "后台处理意外结束；请检查结果并重新运行。").into();
+                    self.apply_pending_stage();
                     break;
                 }
             }
@@ -4707,6 +4742,7 @@ impl PhotoArchiveApp {
                         "扫描线程意外结束；请重新扫描。",
                     )
                     .into();
+                    self.apply_pending_stage();
                     break;
                 }
             }
@@ -4829,36 +4865,49 @@ impl PhotoArchiveApp {
         self.show_licenses = open;
     }
 
+    fn clear_archive_password(&mut self) {
+        self.archive_password.zeroize();
+        self.archive_confirmation.zeroize();
+        self.archive_show_password = false;
+    }
+
+    fn enter_stage(&mut self, stage: usize) {
+        if self.stage == 7 {
+            self.clear_archive_password();
+        }
+        self.clear_candidate_preview();
+        self.show_handoff = false;
+        self.dropped_folder = None;
+        self.drop_error = None;
+        self.stage = stage;
+    }
+
     fn request_stage(&mut self, stage: usize) {
-        if stage == self.stage {
+        if stage == self.stage || self.pending_stage.is_some() {
             return;
         }
-        if self.scanning || self.work_running {
-            self.pending_stage = Some(stage);
-            self.show_switch_prompt = true;
-        } else {
-            if self.stage == 7 && stage != 7 {
-                self.archive_password.zeroize();
-                self.archive_confirmation.zeroize();
-                self.archive_show_password = false;
+        if let Some(control) = self.cancel_scan.as_ref().or(self.work_control.as_ref()) {
+            if control.is_cancelled() {
+                return;
             }
-            self.clear_candidate_preview();
-            self.show_handoff = false;
-            self.dropped_folder = None;
-            self.drop_error = None;
-            self.stage = stage;
+            if !control.is_paused_at_boundary() {
+                self.pending_stage = Some(stage);
+                self.show_switch_prompt = true;
+                return;
+            }
         }
+        self.enter_stage(stage);
     }
 
     fn apply_pending_stage(&mut self) -> bool {
+        // Finishing while the user is still choosing leaves the results in view.
+        let confirmed = !self.show_switch_prompt || self.pending_pause_switch;
         self.show_switch_prompt = false;
         self.pending_pause_switch = false;
-        if let Some(stage) = self.pending_stage.take() {
-            self.clear_candidate_preview();
-            self.show_handoff = false;
-            self.dropped_folder = None;
-            self.drop_error = None;
-            self.stage = stage;
+        if let Some(stage) = self.pending_stage.take()
+            && confirmed
+        {
+            self.enter_stage(stage);
             true
         } else {
             false
@@ -4866,100 +4915,68 @@ impl PhotoArchiveApp {
     }
 
     fn stage_switch_dialog(&mut self, ctx: &eframe::egui::Context) {
-        let mut action = None;
-        eframe::egui::Window::new(crate::i18n::text("Current Stage Is Still Processing", "当前阶段仍在处理"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(eframe::egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                if self.pending_pause_switch {
-                    ui.label(
-                        crate::i18n::text("Waiting for the current file or scan entry to reach a safe boundary. The task will pause and switch stages when it does.", "正在等待当前文件或扫描条目到达安全边界；到达后任务会暂停并切换阶段。"),
-                    );
-                    if ui.button(crate::i18n::text("Cancel Switch and Continue Current Task", "取消切换，继续当前任务")).clicked() {
-                        action = Some(0);
+        use eframe::egui;
+        let Some(stage) = self.pending_stage else {
+            return;
+        };
+        let Some(control) = self.cancel_scan.as_ref().or(self.work_control.as_ref()) else {
+            return;
+        };
+        let modal = egui::Modal::new(egui::Id::unique("stage-switch")).show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.heading(crate::tr_format!("Switch to {}?", "切换到{}？", stage_names()[stage]));
+            ui.add_space(8.0);
+            if self.pending_pause_switch {
+                ui.label(i18n::text(
+                    "Waiting for the current file or scan entry to finish before pausing.",
+                    "当前文件或扫描条目处理完毕后，会暂停任务并切换阶段。",
+                ));
+                if ui.button(i18n::text("Stay and resume", "留在此处并继续任务")).clicked() {
+                    ui.close();
+                }
+            } else {
+                ui.label(i18n::text(
+                    "The task can pause or stop after the current file or scan entry. A paused task can resume from any stage.",
+                    "当前文件或扫描条目处理完毕后可暂停或停止任务。暂停后，可在任意阶段继续任务。",
+                ));
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(i18n::text("Stay here", "留在本阶段")).clicked() {
+                        ui.close();
                     }
-                } else {
-                    ui.label(
-                        crate::i18n::text("Current processing will pause or stop at a safe boundary (between scan entries or after the current file completes).", "当前处理会在安全边界暂停或停止（扫描条目之间，或当前文件处理完成后）。"),
-                    );
-                    ui.add_space(8.0);
-                    if ui.button(crate::i18n::text("Continue Current Processing", "继续当前处理")).clicked() {
-                        action = Some(1);
+                    if ui.button(i18n::text("Pause and switch", "暂停后切换")).clicked() {
+                        control.set_paused(true);
+                        self.pending_pause_switch = true;
                     }
-                    if ui.button(crate::i18n::text("Pause, Then Switch Stages", "暂停后切换阶段")).clicked() {
-                        action = Some(2);
+                    if ui.button(i18n::text("Cancel task and switch", "取消任务并切换")).clicked() {
+                        self.show_switch_prompt = false;
+                        control.cancel();
+                        self.status = i18n::text(
+                            "Stopping the current task before switching stages…",
+                            "正在停止当前任务，随后将切换阶段…",
+                        ).into();
                     }
-                    if ui.button(crate::i18n::text("Cancel Current Processing and Switch Stages", "取消当前处理并切换阶段")).clicked() {
-                        action = Some(3);
-                    }
-                }
-            });
-        match action {
-            Some(0) => {
-                self.show_switch_prompt = false;
-                self.pending_stage = None;
-                self.pending_pause_switch = false;
-                if let Some(control) = self.cancel_scan.as_ref().or(self.work_control.as_ref()) {
-                    control.set_paused(false);
-                }
+                });
             }
-            Some(1) => {
-                self.show_switch_prompt = false;
-                self.pending_stage = None;
-                if let Some(control) = self.cancel_scan.as_ref().or(self.work_control.as_ref()) {
-                    control.set_paused(false);
-                }
+        });
+        if modal.should_close() && self.show_switch_prompt {
+            if self.pending_pause_switch {
+                control.set_paused(false);
             }
-            Some(2) => {
-                if let Some(control) = self.cancel_scan.as_ref().or(self.work_control.as_ref()) {
-                    control.set_paused(true);
-                    self.pending_pause_switch = true;
-                    self.status = crate::i18n::text("Waiting for a safe boundary; the task will pause and switch stages when it reaches one.", "正在等待安全边界；到达后任务会暂停并切换阶段。").into();
-                } else {
-                    self.apply_pending_stage();
-                }
-            }
-            Some(3) => {
-                self.show_switch_prompt = false;
-                if let Some(control) = &self.cancel_scan {
-                    control.cancel();
-                }
-                if let Some(control) = &self.work_control {
-                    control.cancel();
-                }
-                self.status = crate::i18n::text(
-                    "Safe stop requested; switch stages after the current file completes.",
-                    "已请求安全停止；当前文件完成后切换阶段。",
-                )
-                .into();
-            }
-            _ => {}
+            self.pending_stage = None;
+            self.show_switch_prompt = false;
+            self.pending_pause_switch = false;
         }
     }
 
     fn finish_pause_switch_if_ready(&mut self) {
-        let paused_at_boundary = self
-            .cancel_scan
-            .as_ref()
-            .or(self.work_control.as_ref())
-            .is_some_and(TaskControl::is_paused_at_boundary);
-        if self.pending_pause_switch && paused_at_boundary {
-            let destination = self.pending_stage.map_or_else(
-                || crate::i18n::text("Destination Stage", "目标阶段").into(),
-                |stage| {
-                    crate::tr_format!(
-                        "Stage {}: {}",
-                        "阶段{}：{}",
-                        stage + 1,
-                        stage_names()[stage]
-                    )
-                },
-            );
-            self.status = crate::tr_format!(
-                "Task paused at a safe boundary. Resume it from the bottom. Switched to {destination}.",
-                "任务已在安全边界暂停；可从底部恢复。已切换到{destination}。"
-            );
+        if self.pending_pause_switch
+            && self
+                .cancel_scan
+                .as_ref()
+                .or(self.work_control.as_ref())
+                .is_some_and(TaskControl::is_paused_at_boundary)
+        {
             self.apply_pending_stage();
         }
     }
@@ -5861,6 +5878,17 @@ mod tests {
         assert!(summary.files.iter().all(|file| !file.extension.is_empty()));
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn finishing_before_switch_confirmation_keeps_the_current_stage() {
+        let mut app = PhotoArchiveApp::default();
+        app.cancel_scan = Some(TaskControl::default());
+        app.request_stage(4);
+        assert!(!app.apply_pending_stage());
+        assert_eq!(app.stage, 0);
+        assert!(app.pending_stage.is_none());
+        assert!(!app.show_switch_prompt);
     }
 
     #[test]
