@@ -2037,7 +2037,7 @@ impl PhotoArchiveApp {
                 self.start_backup(true, false);
             }
         });
-        if !self.backup_verification.is_empty() {
+        if !self.backup_copies.is_empty() || !self.backup_verification.is_empty() {
             ui.separator();
             ui.heading(crate::i18n::text(
                 "Current Verification by Backup Destination",
@@ -2064,19 +2064,30 @@ impl PhotoArchiveApp {
                         .filter(|item| item.destination.starts_with(target));
                     let mut passed = 0usize;
                     let mut failed = 0usize;
-                    let mut examined = 0usize;
                     for item in rows {
-                        examined += 1;
                         if item.result.as_ref().is_ok_and(|result| result.matches) {
                             passed += 1;
                         } else {
                             failed += 1;
                         }
                     }
-                    ui.label(crate::tr_format!(
-                        "{} · Copy: {copy_ok} succeeded / {copy_failed} failed · Read-back: {passed} PASS / {failed} FAIL ({examined} items)", "{} · 复制成功 {copy_ok} / 失败 {copy_failed} · 读回校验 {passed} PASS / {failed} FAIL（{examined} 项）",
-                        target.display(),
-                    ));
+                    desktop::path_label(ui, target);
+                    ui.horizontal_wrapped(|ui| {
+                        if copy_ok + copy_failed > 0 {
+                            ui.label(crate::tr_format!(
+                                "Copied {copy_ok} · Failed {copy_failed}",
+                                "复制成功 {copy_ok} · 失败 {copy_failed}"
+                            ));
+                        }
+                        if passed + failed > 0 {
+                            ui.label(crate::tr_format!(
+                                "Verified {passed} · Failed {failed}",
+                                "校验通过 {passed} · 失败 {failed}"
+                            ));
+                        } else {
+                            ui.weak(i18n::text("No files verified", "尚未校验任何文件"));
+                        }
+                    });
                 }
             }
             eframe::egui::ScrollArea::vertical()
@@ -2519,9 +2530,7 @@ impl PhotoArchiveApp {
                 return;
             }
         }
-        if !verify_only {
-            self.backup_copies.clear();
-        }
+        self.backup_copies.clear();
         self.backup_verification.clear();
         self.begin_work(WorkKind::Backup, 0);
         self.status = if verify_only {
@@ -2728,7 +2737,6 @@ impl PhotoArchiveApp {
                             Err(crate::i18n::text("The source file’s SHA-256 does not match the stage ⑥ final manifest. Review the duplicates again.", "源文件 SHA-256 与阶段⑥最终清单不符；请重新检查重复项。").into());
                     }
                 }
-                let mut verification = verification;
                 let (extra_results, target_error) =
                     inspect_backup_targets(&expected_by_target, &worker_control);
                 verification.extend(extra_results);
@@ -3666,9 +3674,7 @@ impl PhotoArchiveApp {
                         .filter(|item| item.result.as_ref().is_ok_and(|result| result.matches))
                         .count();
                     let verify_failed = verification.len().saturating_sub(verified);
-                    if !verify_only {
-                        self.backup_copies = copies;
-                    }
+                    self.backup_copies = copies;
                     self.backup_verification = verification;
                     let warning = error.unwrap_or_default();
                     if cancelled && verify_only {
@@ -3683,31 +3689,27 @@ impl PhotoArchiveApp {
                             "备份已取消：复制成功 {copied} 项、失败 {copy_failed} 项；读回校验 PASS {verified} 项、FAIL {verify_failed} 项。恢复记录已保存，下次可重新扫描并继续。{warning}"
                         );
                         self.apply_pending_stage();
-                    } else if verify_only {
-                        self.status = crate::tr_format!(
-                            "Backup recheck complete: {verified} PASS, {verify_failed} FAIL. {warning}",
-                            "备份重新检查完成：PASS {verified} 项，FAIL {verify_failed} 项。{warning}"
-                        );
-                        self.handoff_title =
-                            crate::i18n::text("Backup recheck completed", "备份重新检查已完成")
-                                .into();
-                        self.handoff_description = crate::tr_format!(
-                            "Rescanned the selected local folders and destinations, and reread {} source/destination SHA-256 values. {verified} PASS, {verify_failed} FAIL. {warning}",
-                            "已重新扫描所选本地目录和目标，并重新读取 {} 项源/目标 SHA-256。PASS {verified} 项、FAIL {verify_failed} 项。{warning}",
-                            self.backup_verification.len()
-                        );
-                        self.show_handoff = !self.apply_pending_stage() && self.stage == 6;
                     } else {
-                        self.status = crate::tr_format!(
-                            "Backup completed: {copied} copied, {copy_failed} failed; independent read-back verification {verified} PASS, {verify_failed} FAIL. {warning}",
-                            "备份完成：复制成功 {copied} 项、失败 {copy_failed} 项；独立读回校验 PASS {verified} 项、FAIL {verify_failed} 项。{warning}"
-                        );
-                        self.handoff_title =
-                            crate::i18n::text("Backup completed", "文件备份已完成").into();
-                        self.handoff_description = crate::tr_format!(
-                            "Each selected backup destination received a copy and a file-by-file SHA-256 read-back check: {copied} copied, {copy_failed} failed; verification {verified} PASS, {verify_failed} FAIL. Unfinished mappings are saved in a private local checkpoint; rescan the sources and verify existing destinations next time. {warning}",
-                            "各所选备份目标分别执行了复制和逐文件 SHA-256 读回验证：复制成功 {copied} 项、失败 {copy_failed} 项；校验 PASS {verified} 项、FAIL {verify_failed} 项。未完成映射会保存在本机私有检查点；下次可重新扫描源并校验已有目标。{warning}"
-                        );
+                        self.status = warning;
+                        self.handoff_title = if backup_incomplete {
+                            i18n::text("Backup needs attention", "备份仍有待处理项")
+                        } else if verify_only {
+                            i18n::text("Backup recheck completed", "备份重新检查已完成")
+                        } else {
+                            i18n::text("Backup completed", "文件备份已完成")
+                        }
+                        .into();
+                        self.handoff_description = if verify_only {
+                            crate::tr_format!(
+                                "{verified} verified, {verify_failed} failed.",
+                                "校验通过 {verified} 项，失败 {verify_failed} 项。"
+                            )
+                        } else {
+                            crate::tr_format!(
+                                "{copied} copied, {copy_failed} copy failures. {verified} verified, {verify_failed} verification failures.",
+                                "复制成功 {copied} 项，失败 {copy_failed} 项。校验通过 {verified} 项，失败 {verify_failed} 项。"
+                            )
+                        };
                         self.show_handoff = !self.apply_pending_stage() && self.stage == 6;
                     }
                     break;
