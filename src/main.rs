@@ -136,6 +136,7 @@ enum ScanMessage {
 
 #[derive(Clone, Debug)]
 struct ExtensionRoute {
+    count: usize,
     extension: String,
     destination: Option<PathBuf>,
 }
@@ -302,7 +303,6 @@ struct PhotoArchiveApp {
     roots: Vec<SourceRoot>,
     dropped_folder: Option<PathBuf>,
     drop_error: Option<String>,
-    selected_root: Option<usize>,
     scan_receiver: Option<Receiver<ScanMessage>>,
     cancel_scan: Option<TaskControl>,
     scanning: bool,
@@ -424,7 +424,6 @@ impl PhotoArchiveApp {
             }
         }
         if changed {
-            self.selected_root = None;
             self.invalidate_copy_plan();
             self.last_scan = None;
             self.status = i18n::text(
@@ -510,7 +509,7 @@ impl PhotoArchiveApp {
                 }
                 ui.add(eframe::egui::Label::new(label).truncate());
             });
-        } else if self.stage != 2 {
+        } else if self.stage != 2 && !(self.stage == 0 && self.roots.is_empty()) {
             ui.weak(match self.stage {
                 0 => i18n::text(
                     "Drop files or folders anywhere in this window.",
@@ -533,97 +532,48 @@ impl PhotoArchiveApp {
     }
 
     fn source_selection(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.label(crate::i18n::text("Add one or more folders. The read-only scan includes regular files and skips symbolic links.", "可添加多个来源目录。扫描以只读方式处理常规文件，跳过符号链接。"));
-        ui.add_space(8.0);
-
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    !self.scanning && !self.work_running,
-                    eframe::egui::Button::new(i18n::text("Add source folder…", "添加来源文件夹…")),
-                )
-                .clicked()
-                && let Some(path) = rfd::FileDialog::new().pick_folder()
-            {
-                self.add_sources(vec![path]);
-            }
-            let can_remove = self
-                .selected_root
-                .is_some_and(|index| index < self.roots.len());
-            if ui
-                .add_enabled(
-                    can_remove && !self.scanning && !self.work_running,
-                    eframe::egui::Button::new(crate::i18n::text(
-                        "Remove selected source",
-                        "移除所选来源",
-                    )),
-                )
-                .clicked()
-            {
-                if let Some(index) = self.selected_root.take() {
-                    self.roots.remove(index);
-                    self.invalidate_copy_plan();
-                    self.last_scan = None;
-                    self.status = crate::i18n::text(
-                        "Source removed. Scan again to update the manifest.",
-                        "已移除来源，请重新扫描。",
-                    )
-                    .into();
+        use eframe::egui;
+        if self.roots.is_empty() {
+            self.empty_sources(ui);
+            return;
+        }
+        ui.add_enabled_ui(!self.scanning && !self.work_running, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                self.choose_sources(ui);
+                if ui
+                    .add(desktop::primary(i18n::text("Scan sources", "扫描来源")))
+                    .clicked()
+                {
+                    self.start_scan();
                 }
-            }
-            if ui
-                .add_enabled(
-                    !self.roots.is_empty() && !self.scanning && !self.work_running,
-                    desktop::primary(crate::i18n::text("Scan Sources", "扫描来源")),
-                )
-                .clicked()
-            {
-                self.start_scan();
+            });
+            let mut remove = None;
+            egui::ScrollArea::vertical()
+                .id_salt("source-roots")
+                .max_height(170.0)
+                .show(ui, |ui| {
+                    for (index, root) in self.roots.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !self.scanning,
+                                    egui::Button::new(i18n::text("Remove", "移除")),
+                                )
+                                .clicked()
+                            {
+                                remove = Some(index);
+                            }
+                            desktop::path_label(ui, &root.path);
+                        });
+                    }
+                });
+            if let Some(index) = remove {
+                self.roots.remove(index);
+                self.invalidate_copy_plan();
+                self.last_scan = None;
+                self.status = i18n::text("Source removed.", "已移除来源。").into();
             }
         });
-
-        ui.add_space(8.0);
-        ui.label(crate::i18n::text("Sources", "来源文件"));
-        eframe::egui::ScrollArea::vertical()
-            .id_salt("source-roots")
-            .max_height(180.0)
-            .show(ui, |ui| {
-                if self.roots.is_empty() {
-                    ui.weak(crate::i18n::text(
-                        "Drop files or folders here",
-                        "可将文件或目录拖到此处",
-                    ));
-                }
-                let mut selected_index = None;
-                for (index, root) in self.roots.iter().enumerate() {
-                    if ui
-                        .selectable_label(
-                            self.selected_root == Some(index),
-                            root.path.display().to_string(),
-                        )
-                        .clicked()
-                    {
-                        selected_index = Some(index);
-                    }
-                }
-                if let Some(index) = selected_index {
-                    self.selected_root = Some(index);
-                }
-            });
-
-        ui.add_space(10.0);
-        if self.scanning {
-            ui.horizontal_wrapped(|ui| {
-                ui.spinner();
-                ui.label(crate::tr_format!(
-                    "Scanning: {} files, {}, {} directories visited",
-                    "正在扫描：{} 个文件，{}，已访问 {} 个目录",
-                    self.scan_progress.files,
-                    format_bytes(self.scan_progress.bytes),
-                    self.scan_progress.directories
-                ));
-            });
-        }
         if let Some(summary) = &self.last_scan {
             ui.separator();
             ui.heading(crate::i18n::text("Scan Results", "本次扫描结果"));
@@ -650,40 +600,41 @@ impl PhotoArchiveApp {
                 ));
             });
             ui.add_space(4.0);
-            ui.label(crate::i18n::text("File Extension Summary", "扩展名统计"));
-            eframe::egui::ScrollArea::vertical()
-                .id_salt("scan-summary")
-                .max_height(260.0)
-                .show(ui, |ui| {
-                    for (extension, count) in &summary.by_extension {
-                        ui.label(format!("{extension}: {count}"));
-                    }
-                    if summary.by_extension.is_empty() {
-                        ui.weak(crate::i18n::text(
-                            "No readable regular files found",
-                            "没有可读取的常规文件",
-                        ));
-                    }
-                    ui.separator();
-                    ui.label(crate::i18n::text("File manifest", "文件清单"));
-                    for file in result_page(ui, "summary.files", &summary.files) {
-                        let modified = file
-                            .modified
-                            .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
-                            .map(|time| time.as_secs().to_string())
-                            .unwrap_or_else(|| crate::i18n::text("Unavailable", "不可用").into());
-                        ui.label(crate::tr_format!(
-                            "Source {} · {} · {} · {} · modified Unix time {}",
-                            "来源 {} · {} · {} · {} · 修改时间 Unix {}",
-                            file.source_id + 1,
-                            file.relative_path.display(),
-                            file.extension,
-                            format_bytes(file.size),
-                            modified
-                        ));
-                        ui.weak(file.path.display().to_string());
-                    }
+            ui.horizontal_wrapped(|ui| {
+                for (extension, count) in &summary.by_extension {
+                    ui.colored_label(desktop::BLUE, format!("{extension}  {count}"));
+                }
+            });
+            if summary.files.is_empty() {
+                ui.weak(i18n::text(
+                    "No readable files found.",
+                    "没有找到可读取的文件。",
+                ));
+            }
+            let page = result_page(ui, "summary.files", &summary.files);
+            for file in page {
+                ui.horizontal(|ui| {
+                    ui.weak(format!(
+                        "#{}  ·  {}",
+                        file.source_id + 1,
+                        format_bytes(file.size)
+                    ));
+                    ui.add(egui::Label::new(file.relative_path.display().to_string()).truncate())
+                        .on_hover_ui(|ui| {
+                            ui.label(file.path.display().to_string());
+                            if let Some(age) = file
+                                .modified
+                                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                            {
+                                ui.weak(crate::tr_format!(
+                                    "Modified (Unix time) {}",
+                                    "修改时间（Unix 秒）{}",
+                                    age.as_secs()
+                                ));
+                            }
+                        });
                 });
+            }
             if let Some(error) = summary.error_samples.first() {
                 ui.colored_label(
                     eframe::egui::Color32::from_rgb(140, 85, 0),
@@ -733,6 +684,7 @@ impl PhotoArchiveApp {
                     && !self.routes.iter().any(|route| route.extension == extension)
                 {
                     self.routes.push(ExtensionRoute {
+                        count: 0,
                         extension,
                         destination: None,
                     });
@@ -743,12 +695,6 @@ impl PhotoArchiveApp {
             }
         });
         ui.add_space(6.0);
-        let required_extensions: std::collections::BTreeSet<String> = summary
-            .files
-            .iter()
-            .filter(|file| !is_system_junk(&file.relative_path))
-            .map(|file| file.extension.clone())
-            .collect();
         let mut selected_route = None;
         eframe::egui::ScrollArea::vertical()
             .id_salt("routing-rules")
@@ -756,34 +702,11 @@ impl PhotoArchiveApp {
             .show(ui, |ui| {
                 for (index, route) in self.routes.iter_mut().enumerate() {
                     ui.horizontal_wrapped(|ui| {
-                        let count = summary
-                            .files
-                            .iter()
-                            .filter(|file| {
-                                file.extension == route.extension
-                                    && !is_system_junk(&file.relative_path)
-                            })
-                            .count();
-                        ui.label(crate::tr_format!(
-                            "{} · {} files",
-                            "{} · {} 个文件",
-                            route.extension,
-                            count
-                        ));
-                        ui.label(
-                            route
-                                .destination
-                                .as_ref()
-                                .map(|path| path.display().to_string())
-                                .unwrap_or_else(|| {
-                                    crate::i18n::text("No destination selected", "未设置目标")
-                                        .into()
-                                }),
-                        );
+                        ui.strong(format!("{} · {}", route.extension, route.count));
                         if let Some(path) = folder_input(
                             ui,
                             !self.work_running && !self.scanning,
-                            i18n::text("Choose Destination Folder…", "选择目标文件夹…"),
+                            i18n::text("Choose folder…", "选择目录…"),
                             &mut self.dropped_folder,
                             false,
                         ) {
@@ -804,7 +727,7 @@ impl PhotoArchiveApp {
                             }
                         }
 
-                        if !required_extensions.contains(&route.extension)
+                        if route.count == 0
                             && ui
                                 .add_enabled(
                                     !self.work_running,
@@ -814,6 +737,11 @@ impl PhotoArchiveApp {
                         {
                             selected_route = Some(index);
                         }
+                        if let Some(path) = &route.destination {
+                            desktop::path_label(ui, path);
+                        } else {
+                            ui.weak(i18n::text("Choose a destination", "待选择目标目录"));
+                        }
                     });
                 }
             });
@@ -822,14 +750,10 @@ impl PhotoArchiveApp {
             routes_changed = true;
         }
         ui.add_space(8.0);
-        let missing = required_extensions
+        let missing = self
+            .routes
             .iter()
-            .filter(|extension| {
-                !self
-                    .routes
-                    .iter()
-                    .any(|route| route.extension == **extension && route.destination.is_some())
-            })
+            .filter(|r| r.count > 0 && r.destination.is_none())
             .count();
         if missing == 0 {
             ui.colored_label(
@@ -3902,23 +3826,21 @@ impl PhotoArchiveApp {
         let Some(summary) = &self.last_scan else {
             return;
         };
-        for extension in summary
-            .files
-            .iter()
-            .filter(|file| !is_system_junk(&file.relative_path))
-            .map(|file| &file.extension)
-        {
-            if !self
-                .routes
-                .iter()
-                .any(|route| route.extension == *extension)
-            {
-                self.routes.push(ExtensionRoute {
-                    extension: extension.clone(),
-                    destination: None,
-                });
+        let mut counts = BTreeMap::new();
+        for file in &summary.files {
+            if !is_system_junk(&file.relative_path) {
+                *counts.entry(file.extension.as_str()).or_insert(0) += 1;
             }
         }
+        for route in &mut self.routes {
+            route.count = counts.remove(route.extension.as_str()).unwrap_or_default();
+        }
+        self.routes
+            .extend(counts.into_iter().map(|(extension, count)| ExtensionRoute {
+                extension: extension.to_owned(),
+                count,
+                destination: None,
+            }));
         self.routes.sort_by(|a, b| a.extension.cmp(&b.extension));
     }
 
@@ -4237,58 +4159,16 @@ impl PhotoArchiveApp {
     }
 
     fn finish_routing_stage(&mut self) {
-        let Some(scan) = self.last_scan.as_ref() else {
-            return;
-        };
-        let required_extensions = scan
-            .files
+        let total = self.routes.iter().filter(|r| r.count > 0).count();
+        let mapped = self
+            .routes
             .iter()
-            .filter(|file| !is_system_junk(&file.relative_path))
-            .map(|file| file.extension.clone())
-            .collect::<std::collections::BTreeSet<_>>();
-        let unmapped = required_extensions
-            .iter()
-            .filter(|extension| {
-                !self
-                    .routes
-                    .iter()
-                    .any(|route| route.extension == **extension && route.destination.is_some())
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        let mappings =
-            self.routes
-                .iter()
-                .filter_map(|route| {
-                    route.destination.as_ref().map(|destination| {
-                        format!("{} → {}", route.extension, destination.display())
-                    })
-                })
-                .collect::<Vec<_>>()
-                .join("；");
-        let mappings = if mappings.is_empty() {
-            crate::i18n::text("None", "无").to_string()
-        } else {
-            mappings
-        };
-        let routed_count = self.copy_plan().items.len();
-        self.handoff_title = crate::i18n::text("File routing completed", "文件分类已完成").into();
+            .filter(|r| r.count > 0 && r.destination.is_some())
+            .count();
+        self.handoff_title = i18n::text("Routing summary", "分类汇总").into();
         self.handoff_description = crate::tr_format!(
-            "Destinations are set for {} of {} scanned extensions; {} files are routable. Mapping: {}. {} The next stage previews filtered files, path overlaps, and destination conflicts. No files were copied in this stage.",
-            "已为 {} 种扩展名中的 {} 种配置目标，当前可路由 {} 个文件。映射：{}。{}下一阶段会预览过滤项、路径重叠和目标冲突；本阶段没有复制文件。",
-            required_extensions.len(),
-            required_extensions.len().saturating_sub(unmapped.len()),
-            routed_count,
-            mappings,
-            if unmapped.is_empty() {
-                String::new()
-            } else {
-                crate::tr_format!(
-                    "Unmapped extensions: {}; related files remain in the manifest and will be skipped during copying.",
-                    "未映射扩展名：{}；相关文件会保留在清单并跳过复制。",
-                    unmapped.join("、")
-                )
-            }
+            "{mapped} of {total} file types have destinations. Review conflicts and skipped files before starting the copy.",
+            "已设置目标的文件类型：{mapped}/{total}。请在复制前检查路径冲突和跳过的文件。"
         );
         self.show_handoff = true;
     }

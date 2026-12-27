@@ -396,3 +396,73 @@ impl PhotoArchiveApp {
         });
     }
 }
+
+impl PhotoArchiveApp {
+    pub(super) fn choose_sources(&mut self, ui: &mut Ui) {
+        if ui
+            .add(primary(text("Add folders…", "添加文件夹…")))
+            .clicked()
+            && let Some(paths) = rfd::FileDialog::new().pick_folders()
+        {
+            self.add_sources(paths);
+        }
+        if ui.button(text("Add files…", "添加文件…")).clicked()
+            && let Some(paths) = rfd::FileDialog::new().pick_files()
+        {
+            self.add_sources(paths);
+        }
+    }
+
+    pub(super) fn empty_sources(&mut self, ui: &mut Ui) {
+        let hovering = ui.ctx().input(|input| !input.raw.hovered_files.is_empty());
+        let frame = Frame::new()
+            .inner_margin(18)
+            .corner_radius(16)
+            .fill(if hovering {
+                TINT
+            } else {
+                Color32::from_rgb(247, 250, 255)
+            })
+            .stroke(Stroke::new(1.0, if hovering { BLUE } else { EDGE }));
+        frame.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.vertical_centered(|ui| {
+                let pad = ((ui.available_height() - 248.0) * 0.4).clamp(10.0, 100.0);
+                ui.add_space(pad);
+                if let Some(icon) = &self.icon {
+                    ui.image((icon.id(), vec2(94.0, 94.0)));
+                }
+                ui.heading(if hovering {
+                    text("Release to add sources", "松开以添加来源")
+                } else {
+                    text("Drop files or folders here", "将文件或文件夹拖到这里")
+                });
+                ui.weak(text(
+                    "Scan your collection before choosing where to copy it.",
+                    "先扫描照片，再按文件类型选择复制位置。",
+                ));
+                ui.add_space(8.0);
+                let width = 210.0;
+                ui.allocate_ui_with_layout(
+                    vec2(width, 34.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| self.choose_sources(ui),
+                );
+                ui.add_space(pad);
+            });
+        });
+        ui.add_space(4.0);
+        ui.vertical_centered(|ui| {
+            ui.weak(text(
+                "The scan is read-only. Originals stay in place.",
+                "扫描只读取文件，原件保留在原处。",
+            ));
+        });
+    }
+}
+
+pub(super) fn path_label(ui: &mut Ui, path: &std::path::Path) {
+    let full = path.display().to_string();
+    ui.add(egui::Label::new(&full).truncate().selectable(true))
+        .on_hover_text(&full);
+}
