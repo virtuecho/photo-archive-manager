@@ -17,6 +17,7 @@ The app has eight directly accessible stages: scan folders; set extension-based 
 - Archive creation uses encrypted 7z Store mode, supports split volumes, and checks paths and SHA-256 before committing. Optional isolated restore verification rereads restored files. A resumed archive task requires the password again and rebuilds from the beginning.
 - The archive writer creates its temporary file exclusively and buffers small writes in 1 MiB batches before syncing the completed archive.
 - The interface supports US English and Simplified Chinese. English is the first-run default; the visible **English** and **中文** controls switch immediately without restarting and remember the selection.
+- Review either photo in a pair using Exclude A or Exclude B. Adjusting the visual similarity threshold updates labels immediately and preserves selections. Changing the time window requires a rescan.
 
 ## Build and package outputs
 

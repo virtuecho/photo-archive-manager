@@ -1550,11 +1550,13 @@ impl PhotoArchiveApp {
     }
 
     fn duplicates_stage(&mut self, ui: &mut eframe::egui::Ui) {
+        use eframe::egui;
+        let idle = !self.work_running && !self.scanning;
         ui.label(crate::i18n::text("Matching SHA-256 identifies identical files. Review other candidates by time and appearance. Exclusions keep the originals on disk.", "哈希相同的文件归为完全重复组。请根据拍摄时间和画面复核其他候选。排除项仍保留在磁盘上。"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if let Some(path) = folder_input(
                 ui,
-                !self.work_running && !self.scanning,
+                idle,
                 i18n::text("Choose Folder to Review…", "选择待检查目录…"),
                 &mut self.dropped_folder,
                 true,
@@ -1580,7 +1582,7 @@ impl PhotoArchiveApp {
 
             if ui
                 .add_enabled(
-                    !self.work_running && self.duplicate_directory.is_some(),
+                    idle && self.duplicate_directory.is_some(),
                     eframe::egui::Button::new(crate::i18n::text(
                         "Full Rescan and Review",
                         "完整重新扫描并检查",
@@ -1601,46 +1603,39 @@ impl PhotoArchiveApp {
             }
         });
         if let Some(path) = &self.duplicate_directory {
-            ui.weak(crate::tr_format!(
-                "Selected folder: {}",
-                "所选目录：{}",
-                path.display()
-            ));
+            ui.add(
+                egui::Label::new(egui::RichText::new(path.display().to_string()).weak()).truncate(),
+            )
+            .on_hover_text(path.display().to_string());
         }
-        let mut duplicate_options_changed = false;
-        ui.horizontal(|ui| {
-            duplicate_options_changed |= ui
-                .add_enabled(
-                    !self.work_running,
-                    eframe::egui::Slider::new(
-                        &mut self.duplicate_options.time_threshold_seconds,
-                        0..=60,
+        let time_window_changed = ui
+            .horizontal_wrapped(|ui| {
+                let changed = ui
+                    .add_enabled(
+                        idle,
+                        egui::Slider::new(
+                            &mut self.duplicate_options.time_threshold_seconds,
+                            0..=60,
+                        )
+                        .text(i18n::text("Time window (seconds)", "拍摄时间窗口（秒）")),
                     )
-                    .text(crate::i18n::text(
-                        "Capture-time window (seconds)",
-                        "拍摄时间窗口（秒）",
-                    )),
-                )
-                .changed();
-            duplicate_options_changed |= ui
-                .add_enabled(
-                    !self.work_running,
-                    eframe::egui::Slider::new(&mut self.duplicate_options.phash_threshold, 0..=64)
-                        .text(crate::i18n::text(
-                            "pHash similarity threshold (Hamming distance)",
-                            "pHash 相似阈值（汉明距离）",
-                        )),
-                )
-                .changed();
-        });
-        if duplicate_options_changed {
+                    .changed();
+                ui.add_enabled(
+                    idle,
+                    egui::Slider::new(&mut self.duplicate_options.phash_threshold, 0..=64)
+                        .text(i18n::text("Maximum pHash distance", "pHash 距离上限")),
+                );
+                changed
+            })
+            .inner;
+        if time_window_changed {
             self.show_handoff = false;
             self.duplicate_report = None;
             self.clear_candidate_preview();
             self.clear_saved_review();
             self.status = crate::i18n::text(
-                "Duplicate review settings changed. Rescan before carrying review results forward.",
-                "重复检查阈值已更改；请重新扫描后再携带审核结果。",
+                "Time window changed. Rescan to find matching pairs.",
+                "拍摄时间窗口已更改，请重新扫描以更新候选。",
             )
             .into();
         }
@@ -1653,7 +1648,7 @@ impl PhotoArchiveApp {
             .duplicate_report
             .as_ref()
             .is_some_and(|r| !r.file_sha256.is_empty())
-            && !self.work_running
+            && idle
         {
             ui.horizontal_wrapped(|ui| {
                 if ui.button(i18n::text("Save review for backup and archive", "保存审核清单供备份和归档使用")).clicked() {
@@ -1697,144 +1692,125 @@ impl PhotoArchiveApp {
         let mut review_changed = false;
         if ui
             .add_enabled(
-                !self.work_running && !self.excluded_final_paths.is_empty(),
+                idle && !self.excluded_final_paths.is_empty(),
                 eframe::egui::Button::new(crate::i18n::text(
                     "Clear Session Exclusions (Keep All)",
                     "清除本次排除标记（全部保留）",
                 )),
             )
             .clicked()
-            && !self.excluded_final_paths.is_empty()
         {
             self.excluded_final_paths.clear();
             review_changed = true;
         }
 
         let mut preview_request = None;
-        eframe::egui::ScrollArea::vertical()
+        let mut file_row = |ui: &mut egui::Ui, path: &Path, label: &str| {
+            let mut excluded = self.excluded_final_paths.contains(path);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(idle, egui::Checkbox::new(&mut excluded, label))
+                    .changed()
+                {
+                    if excluded {
+                        self.excluded_final_paths.insert(path.to_owned());
+                    } else {
+                        self.excluded_final_paths.remove(path);
+                    }
+                    review_changed = true;
+                }
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate())
+                    .on_hover_text(path.display().to_string());
+            });
+            ui.add(
+                egui::Label::new(egui::RichText::new(path.display().to_string()).weak()).truncate(),
+            )
+            .on_hover_text(path.display().to_string());
+        };
+        egui::ScrollArea::vertical()
             .id_salt("duplicate-report")
             .max_height(480.0)
             .show(ui, |ui| {
                 if !report.exact_groups.is_empty() {
-                    ui.heading(crate::i18n::text("Byte-for-byte identical", "字节完全相同"));
+                    ui.heading(i18n::text("Identical files", "完全重复的文件"));
                     for group in result_page(ui, "report.exact_groups", &report.exact_groups) {
                         ui.group(|ui| {
                             ui.label(crate::tr_format!(
-                                "SHA-256 {} · {} paths",
-                                "SHA-256 {} · {} 个路径",
-                                group.sha256,
+                                "{} identical files",
+                                "{} 个相同文件",
                                 group.paths.len()
                             ));
+                            ui.add(
+                                egui::Label::new(format!("SHA-256 {}", group.sha256))
+                                    .truncate()
+                                    .selectable(true),
+                            )
+                            .on_hover_text(&group.sha256);
                             for path in &group.paths {
-                                let mut exclude = self.excluded_final_paths.contains(path);
-                                if ui
-                                    .add_enabled(
-                                        !self.work_running,
-                                        eframe::egui::Checkbox::new(
-                                            &mut exclude,
-                                            crate::tr_format!(
-                                                "Exclude from This Session’s Final Manifest: {}",
-                                                "排除本次最终清单：{}",
-                                                path.display()
-                                            ),
-                                        ),
-                                    )
-                                    .changed()
-                                {
-                                    if exclude {
-                                        self.excluded_final_paths.insert(path.clone());
-                                    } else {
-                                        self.excluded_final_paths.remove(path);
-                                    }
-                                    review_changed = true;
-                                }
+                                file_row(ui, path, i18n::text("Exclude", "排除"));
                             }
                         });
                     }
                 }
                 if !report.time_candidates.is_empty() {
                     ui.add_space(8.0);
-                    ui.heading(crate::i18n::text(
-                        "Capture-Time Candidates (Manual Review Only)",
-                        "拍摄时间候选（仅供人工复核）",
-                    ));
+                    ui.heading(i18n::text("Similar capture times", "拍摄时间相近的候选"));
                     for candidate in
                         result_page(ui, "report.time_candidates", &report.time_candidates)
                     {
                         ui.group(|ui| {
-                            if ui
-                                .button(crate::i18n::text("Compare photos", "并排预览"))
-                                .clicked()
-                            {
-                                preview_request =
-                                    Some((candidate.first.clone(), candidate.second.clone()));
-                            }
-                            ui.label(crate::tr_format!(
-                                "Time difference {:.3} seconds{}",
-                                "时间差 {:.3} 秒{}",
-                                candidate.delta_millis as f64 / 1000.0,
-                                candidate.phash_distance.map_or_else(
-                                    || crate::i18n::text(
-                                        "· pHash not calculated",
-                                        " · 未计算 pHash"
-                                    )
-                                    .to_string(),
-                                    |distance| {
-                                        let class =
-                                            if distance <= self.duplicate_options.phash_threshold {
-                                                crate::i18n::text(
-                                                    "Visual Match Candidate",
-                                                    "视觉相似候选",
-                                                )
-                                            } else {
-                                                crate::i18n::text(
-                                                    "Low Visual Similarity",
-                                                    "视觉差异较大",
-                                                )
-                                            };
-                                        crate::tr_format!(
-                                            "· pHash Hamming distance {distance}/64 · {class}",
-                                            " · pHash 汉明距离 {distance}/64 · {class}"
-                                        )
+                            ui.horizontal_wrapped(|ui| {
+                                ui.strong(crate::tr_format!(
+                                    "{:.3} seconds apart",
+                                    "相差 {:.3} 秒",
+                                    candidate.delta_millis as f64 / 1000.0
+                                ));
+                                // Both photos decoded successfully when the distance was computed.
+                                if let Some(distance) = candidate.phash_distance {
+                                    let class =
+                                        if distance <= self.duplicate_options.phash_threshold {
+                                            i18n::text("Visually similar", "视觉相似")
+                                        } else {
+                                            i18n::text("Low similarity", "视觉差异较大")
+                                        };
+                                    ui.label(format!("{class} · pHash {distance}/64"));
+                                    if ui
+                                        .button(i18n::text("Compare photos", "并排预览"))
+                                        .clicked()
+                                    {
+                                        preview_request = Some((
+                                            candidate.first.clone(),
+                                            candidate.second.clone(),
+                                        ));
                                     }
-                                )
-                            ));
-                            ui.label(format!(
-                                "A：{} · {}",
-                                candidate.first.display(),
-                                candidate.first_capture_time
-                            ));
-                            ui.weak(format!("SHA-256 {}", candidate.first_sha256));
-                            ui.label(format!(
-                                "B：{} · {}",
-                                candidate.second.display(),
-                                candidate.second_capture_time
-                            ));
-                            ui.weak(format!("SHA-256 {}", candidate.second_sha256));
-                            if let Some(note) = &candidate.phash_note {
-                                ui.colored_label(eframe::egui::Color32::from_rgb(160, 90, 0), note);
-                            }
-                            let mut exclude = self.excluded_final_paths.contains(&candidate.second);
-                            if ui
-                                .add_enabled(
-                                    !self.work_running,
-                                    eframe::egui::Checkbox::new(
-                                        &mut exclude,
-                                        crate::tr_format!(
-                                            "Exclude from This Session’s Final Manifest: {}",
-                                            "排除本次最终清单：{}",
-                                            candidate.second.display()
-                                        ),
-                                    ),
-                                )
-                                .changed()
-                            {
-                                if exclude {
-                                    self.excluded_final_paths.insert(candidate.second.clone());
-                                } else {
-                                    self.excluded_final_paths.remove(&candidate.second);
                                 }
-                                review_changed = true;
+                            });
+                            if let Some(note) = &candidate.phash_note {
+                                ui.weak(note);
+                            }
+                            for (label, path, time, hash) in [
+                                (
+                                    i18n::text("Exclude A", "排除 A"),
+                                    &candidate.first,
+                                    &candidate.first_capture_time,
+                                    &candidate.first_sha256,
+                                ),
+                                (
+                                    i18n::text("Exclude B", "排除 B"),
+                                    &candidate.second,
+                                    &candidate.second_capture_time,
+                                    &candidate.second_sha256,
+                                ),
+                            ] {
+                                ui.separator();
+                                file_row(ui, path, label);
+                                ui.add(
+                                    egui::Label::new(format!("{time} · SHA-256 {hash}"))
+                                        .truncate()
+                                        .selectable(true),
+                                )
+                                .on_hover_text(hash);
                             }
                         });
                     }
@@ -5478,8 +5454,8 @@ fn decode_candidate_preview(path: &Path) -> Result<PreviewPixels, String> {
         })?;
     let mut decoder = reader.into_decoder().map_err(|error| {
         crate::tr_format!(
-            "Preview supports JPEG and PNG only: {error}",
-            "当前预览仅支持 JPEG/PNG：{error}"
+            "Could not load a JPEG/PNG/HEIC/HEIF preview: {error}",
+            "无法加载 JPEG/PNG/HEIC/HEIF 预览：{error}"
         )
     })?;
     let orientation = decoder.orientation().map_err(|error| {
