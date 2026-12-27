@@ -150,7 +150,9 @@ impl PhotoArchiveApp {
                     if !wide {
                         ui.menu_button(text("Stages", "阶段"), |ui| {
                             ui.set_width(205.0);
-                            self.navigation(ui, true);
+                            egui::ScrollArea::vertical()
+                                .max_height(ctx.content_rect().height() - 80.0)
+                                .show(ui, |ui| self.navigation(ui, true));
                         });
                     }
                     ui.heading(stage_names()[self.stage]);
@@ -375,15 +377,8 @@ impl PhotoArchiveApp {
             } else {
                 crate::tr_format!("Stage {} of 8", "第 {} 步，共 8 步", self.stage + 1)
             };
-            ui.add(
-                egui::Label::new(RichText::new(caption).color(if self.show_handoff {
-                    BLUE
-                } else {
-                    MUTED
-                }))
-                .truncate(),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let right = Layout::right_to_left(Align::Center);
+            ui.with_layout(right, |ui| {
                 if self.stage < 7
                     && ui
                         .button(crate::tr_format!(
@@ -398,6 +393,11 @@ impl PhotoArchiveApp {
                 if self.stage > 0 && ui.button(text("← Back", "← 上一步")).clicked() {
                     self.request_stage(self.stage - 1);
                 }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let color = if self.show_handoff { BLUE } else { MUTED };
+                    ui.add(egui::Label::new(RichText::new(&caption).color(color)).truncate())
+                        .on_hover_text(caption);
+                });
             });
         });
     }

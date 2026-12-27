@@ -22,6 +22,7 @@ The app has eight directly accessible stages: scan folders; set extension-based 
 - Source Selection accepts multiple files or folders from either picker. Routing counts are calculated once per scan. A long destination path is shortened on screen and shown in full on hover.
 - Backup shows copy failures even if no files reached verification. A recheck lists only the current verification results. Unfinished backups are marked for attention.
 - Encrypted Archive groups folder choices, volume settings and password fields. Keep all volumes together. Optional restore verification shows its disk space requirement when selected. Leaving this stage clears both password fields.
+- In a short window, scroll the Stages menu to reach all eight stages. The bottom bar reserves room for navigation. Hover over a shortened completion message to read it in full.
 
 ## Build and package outputs
 
