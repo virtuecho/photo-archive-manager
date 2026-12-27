@@ -32,7 +32,14 @@ In Metadata Review, search by filename or filter by Needs review, Accepted, or R
 
 Choose the ZIP for your computer. On a Mac, check **About This Mac** for an Apple chip (arm64) or Intel processor (x86_64). Extract the ZIP and drag **Photo Archive Manager.app** to Applications. On Windows x86_64, extract the whole folder and open `photo-archive-manager.exe`.
 
-The macOS preview is ad-hoc signed and has no Apple notarization. If macOS cannot verify the developer, review [Apple’s instructions](https://support.apple.com/en-us/102445). If it reports damage, stop and compare the ZIP with the published `SHA256SUMS.txt`. Download a fresh copy if the digest differs. Report a persistent warning with the filename and macOS version.
+### If macOS blocks the app
+
+This preview is ad-hoc signed and has no Apple notarization. Confirm that the ZIP came from a trusted project release. In Terminal, type `shasum -a 256 ` followed by a space, drag the downloaded ZIP into the window and press Return. Compare the digest with the matching filename in that release’s `SHA256SUMS.txt`. A match only confirms that you have the published file.
+
+- **Developer cannot be verified or Apple cannot check for malicious software.** If you trust the source and app and the digest matches, try opening it once. Go to System Settings → Privacy & Security, find the app, choose **Open Anyway** and confirm. If unavailable, wait for a notarized build or contact your device administrator.
+- **App is damaged, will damage your computer, or checksum differs.** Stop and leave the warning in place. Download again from a trusted release if the checksum differs. If the damage warning persists, report the exact message, ZIP filename and macOS version.
+
+Keep system protections enabled. See [Apple’s guidance](https://support.apple.com/en-us/102445) and the [maintainer release guide](docs/release.md).
 
 ## Get a build
 
